@@ -179,8 +179,8 @@ public sealed partial class NowPlayingDrawerControl : UserControl
         LyricsListView.VerticalOffsetChanged -= LyricsListView_VerticalOffsetChanged;
         _programmaticScrollResetTimer?.Stop();
         _smoothCenterTimer?.Stop();
-        _crossfadeFallbackTimer?.Stop();
-        _crossfadeFallbackTimer = null;
+        unchecked { ++_coverTransitionId; }
+        _pendingCoverUrl = null;
         _crossfadeStoryboard?.Stop();
         _crossfadeStoryboard = null;
     }
@@ -408,7 +408,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
     private Storyboard? _crossfadeStoryboard;
     private string? _currentDisplayedCoverUrl;
     private int _coverTransitionId;
-    private DispatcherQueueTimer? _crossfadeFallbackTimer;
+    private string? _pendingCoverUrl;
 
     public void AnimateTrackChange()
     {
@@ -428,8 +428,8 @@ public sealed partial class NowPlayingDrawerControl : UserControl
         if (!ViewModel.IsNowPlayingDrawerOpen || Visibility != Visibility.Visible)
         {
             _currentDisplayedCoverUrl = null;
-            _crossfadeFallbackTimer?.Stop();
-            _crossfadeFallbackTimer = null;
+            unchecked { ++_coverTransitionId; }
+            _pendingCoverUrl = null;
             _crossfadeStoryboard?.Stop();
             _crossfadeStoryboard = null;
             CoverImageNext.Opacity = 0.0;
@@ -443,6 +443,19 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
         // Gentle text refresh: opacity from 0.65 -> 1.0 (no vertical bouncing!)
         AnimateTextSoftRefresh();
+
+        // Cancel an obsolete load even when returning to the currently displayed cover.
+        if (!string.Equals(_pendingCoverUrl, newUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            unchecked { ++_coverTransitionId; }
+            _pendingCoverUrl = null;
+            _crossfadeStoryboard?.Stop();
+            _crossfadeStoryboard = null;
+            CoverImageNext.Opacity = 0.0;
+            CoverImageNext.Source = null;
+            AmbientGlowNext.Opacity = 0.0;
+            AmbientGlowNext.Source = null;
+        }
 
         // If URL hasn't changed, don't re-animate
         if (string.Equals(_currentDisplayedCoverUrl, newUrl, StringComparison.OrdinalIgnoreCase))
@@ -458,20 +471,22 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             return;
         }
 
-        StartTwoLayerCrossfade(newUrl);
+        if (!string.Equals(_pendingCoverUrl, newUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            StartTwoLayerCrossfade(newUrl);
+        }
     }
 
     private void StartTwoLayerCrossfade(string newUrl)
     {
-        _crossfadeFallbackTimer?.Stop();
-        _crossfadeFallbackTimer = null;
+        _pendingCoverUrl = null;
         _crossfadeStoryboard?.Stop();
         _crossfadeStoryboard = null;
 
         int transitionId = unchecked(++_coverTransitionId);
 
         // If previous crossfade was in progress, promote its bitmap to current immediately
-        if (CoverImageNext.Source != null)
+        if (CoverImageNext.Source != null && CoverImageNext.Opacity > 0)
         {
             CoverImageCurrent.Source = CoverImageNext.Source;
             AmbientGlowCurrent.Source = AmbientGlowNext.Source;
@@ -486,26 +501,18 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             return;
         }
 
-        var newBitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(uri)
+        _pendingCoverUrl = newUrl;
+        var newBitmap = new BitmapImage()
         {
             DecodePixelWidth = 500,
             DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical
         };
-        CoverImageNext.Opacity = 0.0;
-        CoverImageNext.Source = newBitmap;
-
-        AmbientGlowNext.Opacity = 0.0;
-        AmbientGlowNext.Source = newBitmap;
-
         bool hasFaded = false;
 
         void TriggerFade()
         {
             if (hasFaded || transitionId != _coverTransitionId) return;
             hasFaded = true;
-
-            _crossfadeFallbackTimer?.Stop();
-            _crossfadeFallbackTimer = null;
 
             var sb = new Storyboard();
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -515,7 +522,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             {
                 From = 0.0,
                 To = 1.0,
-                Duration = TimeSpan.FromMilliseconds(380),
+                Duration = TimeSpan.FromMilliseconds(180),
                 EasingFunction = ease
             };
             Storyboard.SetTarget(coverAnim, CoverImageNext);
@@ -527,7 +534,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             {
                 From = 0.0,
                 To = 0.40,
-                Duration = TimeSpan.FromMilliseconds(420),
+                Duration = TimeSpan.FromMilliseconds(220),
                 EasingFunction = ease
             };
             Storyboard.SetTarget(glowAnim, AmbientGlowNext);
@@ -549,43 +556,28 @@ public sealed partial class NowPlayingDrawerControl : UserControl
                 AmbientGlowNext.Source = null;
 
                 _currentDisplayedCoverUrl = newUrl;
+                _pendingCoverUrl = null;
             };
 
             _crossfadeStoryboard = sb;
             sb.Begin();
         }
 
-        newBitmap.ImageOpened += (s, e) =>
-        {
-            if (transitionId != _coverTransitionId) return;
-            DispatcherQueue.TryEnqueue(TriggerFade);
-        };
-
+        newBitmap.ImageOpened += (s, e) => TriggerFade();
         newBitmap.ImageFailed += (s, e) =>
         {
             if (transitionId != _coverTransitionId) return;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _crossfadeFallbackTimer?.Stop();
-                _crossfadeFallbackTimer = null;
-                CoverImageNext.Source = null;
-                AmbientGlowNext.Source = null;
-            });
+            _pendingCoverUrl = null;
+            CoverImageNext.Source = null;
+            AmbientGlowNext.Source = null;
         };
 
-        // Fallback: If image takes longer than 800ms to fire ImageOpened, fade in anyway
-        _crossfadeFallbackTimer = DispatcherQueue.CreateTimer();
-        _crossfadeFallbackTimer.Interval = TimeSpan.FromMilliseconds(800);
-        _crossfadeFallbackTimer.Tick += (s, e) =>
-        {
-            _crossfadeFallbackTimer?.Stop();
-            _crossfadeFallbackTimer = null;
-            if (transitionId == _coverTransitionId)
-            {
-                TriggerFade();
-            }
-        };
-        _crossfadeFallbackTimer.Start();
+        // Subscribe before starting the load, including when the image is cached.
+        CoverImageNext.Opacity = 0.0;
+        CoverImageNext.Source = newBitmap;
+        AmbientGlowNext.Opacity = 0.0;
+        AmbientGlowNext.Source = newBitmap;
+        newBitmap.UriSource = uri;
     }
 
     private void AnimateTextSoftRefresh()

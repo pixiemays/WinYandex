@@ -180,6 +180,7 @@ public sealed class AudioPlayerService : IAudioPlayerService
     }
 
     public event EventHandler<Track?>? CurrentTrackChanged;
+    public event EventHandler<(Track Track, double PlayedSeconds, bool WasSkipped)>? TrackEnded;
     event EventHandler<StreamAudioQuality?>? IAudioPlayerService.CurrentQualityChanged
     {
         add => CurrentQualityChanged += value;
@@ -898,18 +899,30 @@ public sealed class AudioPlayerService : IAudioPlayerService
         }
     }
 
-    public async Task NextAsync()
+    public Task NextAsync() => NextInternalAsync(isNaturalEnd: false);
+
+    private async Task NextInternalAsync(bool isNaturalEnd)
     {
+        var endedTrack = _currentTrack;
+        double playedSeconds = isNaturalEnd
+            ? (Duration.TotalSeconds > 0 ? Duration.TotalSeconds : Position.TotalSeconds)
+            : Position.TotalSeconds;
+
         CancelActiveCrossfade();
         if (_queue.Count == 0 || _playOrder.Count == 0)
         {
             return;
         }
 
+        if (endedTrack != null)
+        {
+            TrackEnded?.Invoke(this, (endedTrack, Math.Max(0, playedSeconds), !isNaturalEnd));
+        }
+
         int nextOrderIndex = _orderIndex + 1;
         if (nextOrderIndex >= _playOrder.Count)
         {
-            if (_repeatMode == RepeatMode.All)
+            if (_repeatMode == RepeatMode.All && CurrentPlaybackMode != PlaybackMode.Wave)
             {
                 nextOrderIndex = 0;
             }
@@ -961,20 +974,26 @@ public sealed class AudioPlayerService : IAudioPlayerService
             }
 
             Debug.WriteLine($"[AudioPlayerService] Album ended. Starting Wave for {stationType}:{stationTag}...");
-            var stationResult = await _yandexMusicService.GetRotorStationTracksAsync(stationType, stationTag).ConfigureAwait(false);
+            var stationResult = await _yandexMusicService.StartRotorSessionAsync(new[] { $"{stationType}:{stationTag}" }).ConfigureAwait(false)
+                ?? await _yandexMusicService.GetRotorStationTracksAsync(stationType, stationTag).ConfigureAwait(false);
 
             // If album station returned no tracks, fallback to track wave or user onyourwave
             if ((stationResult?.Sequence == null || stationResult.Sequence.Count == 0) && stationType == "album")
             {
                 stationType = "track";
                 stationTag = lastTrack.Id;
-                stationResult = await _yandexMusicService.GetRotorStationTracksAsync(stationType, stationTag).ConfigureAwait(false);
+                stationResult = await _yandexMusicService.StartRotorSessionAsync(new[] { $"{stationType}:{stationTag}" }).ConfigureAwait(false)
+                    ?? await _yandexMusicService.GetRotorStationTracksAsync(stationType, stationTag).ConfigureAwait(false);
             }
 
             if (stationResult?.Sequence != null && stationResult.Sequence.Count > 0)
             {
+                var existingIds = new HashSet<string>(_queue.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
                 var waveTracks = stationResult.Sequence
-                    .Where(i => i.Track != null)
+                    .Where(i => i.Track != null
+                        && i.Track.Available
+                        && !existingIds.Contains(i.Track.Id)
+                        && !_yandexMusicService.IsTrackDisliked(i.Track.Id))
                     .Select(i => i.Track!)
                     .ToList();
 
@@ -1421,6 +1440,15 @@ public sealed class AudioPlayerService : IAudioPlayerService
             _fadingOutNode = oldNode;
             _currentInputNode = nextNode;
 
+            var finishedTrack = _currentTrack;
+            double finishedPlayedSeconds = oldNode != null
+                ? Math.Max(0, oldNode.Position.TotalSeconds)
+                : Math.Max(0, Position.TotalSeconds);
+            if (finishedTrack != null)
+            {
+                TrackEnded?.Invoke(this, (finishedTrack, finishedPlayedSeconds, false));
+            }
+
             _orderIndex = nextOrderIndex;
             _currentTrack = nextTrack;
             _currentQuality = quality;
@@ -1751,7 +1779,7 @@ public sealed class AudioPlayerService : IAudioPlayerService
             return;
         }
 
-        _ = NextAsync();
+        _ = NextInternalAsync(isNaturalEnd: true);
     }
 
     private void UpdateSmtcMetadata(Track track)
@@ -1836,7 +1864,7 @@ public sealed class AudioPlayerService : IAudioPlayerService
             return;
         }
 
-        _ = NextAsync();
+        _ = NextInternalAsync(isNaturalEnd: true);
     }
 
     private long _lastNavTicks;

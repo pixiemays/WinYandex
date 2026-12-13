@@ -231,11 +231,14 @@ public sealed partial class ExploreViewModel : BaseViewModel
                        nameof(ISettingsService.ShowEditorialPlaylistsOnHome) or
                        nameof(ISettingsService.ShowChartOnHome))
         {
-            OnPropertyChanged(nameof(ShowWave));
-            OnPropertyChanged(nameof(ShowPersonalPlaylists));
-            OnPropertyChanged(nameof(ShowNewReleases));
-            OnPropertyChanged(nameof(ShowEditorialPlaylists));
-            OnPropertyChanged(nameof(ShowChart));
+            RunOnUi(() =>
+            {
+                OnPropertyChanged(nameof(ShowWave));
+                OnPropertyChanged(nameof(ShowPersonalPlaylists));
+                OnPropertyChanged(nameof(ShowNewReleases));
+                OnPropertyChanged(nameof(ShowEditorialPlaylists));
+                OnPropertyChanged(nameof(ShowChart));
+            });
         }
     }
 
@@ -602,15 +605,12 @@ public sealed partial class ExploreViewModel : BaseViewModel
         if (track == null) return;
 
         bool targetLiked = !(track.IsLiked || _musicService.IsTrackLiked(track.Id));
-        track.IsLiked = targetLiked;
-
-        if (targetLiked)
+        bool saved = targetLiked
+            ? await _musicService.LikeTrackAsync(track.LibraryTrackId)
+            : await _musicService.UnlikeTrackAsync(track.LibraryTrackId);
+        if (saved)
         {
-            await _musicService.LikeTrackAsync(track.Id).ConfigureAwait(false);
-        }
-        else
-        {
-            await _musicService.UnlikeTrackAsync(track.Id).ConfigureAwait(false);
+            track.IsLiked = targetLiked;
         }
     }
 
@@ -654,11 +654,14 @@ public sealed partial class ExploreViewModel : BaseViewModel
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Explore TogglePlaylistLike Error] {ex.Message}");
-            playlist.IsLiked = !willLike;
-            if (ActivePlaylist != null && ActivePlaylist.Uid == playlist.Uid && ActivePlaylist.Kind == playlist.Kind)
+            RunOnUi(() =>
             {
-                IsDetailLiked = !willLike;
-            }
+                playlist.IsLiked = !willLike;
+                if (ActivePlaylist != null && ActivePlaylist.Uid == playlist.Uid && ActivePlaylist.Kind == playlist.Kind)
+                {
+                    IsDetailLiked = !willLike;
+                }
+            });
         }
     }
 
@@ -687,11 +690,14 @@ public sealed partial class ExploreViewModel : BaseViewModel
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Explore ToggleAlbumLike Error] {ex.Message}");
-            album.IsLiked = !willLike;
-            if (ActiveAlbum?.Id == album.Id)
+            RunOnUi(() =>
             {
-                IsDetailLiked = !willLike;
-            }
+                album.IsLiked = !willLike;
+                if (ActiveAlbum?.Id == album.Id)
+                {
+                    IsDetailLiked = !willLike;
+                }
+            });
         }
     }
 
@@ -752,6 +758,22 @@ public sealed partial class ExploreViewModel : BaseViewModel
                 IsDetailPinned = _pinnedItemsService.IsPinned(key);
                 ActiveAlbum.IsPinned = IsDetailPinned;
             }
+        });
+    }
+
+    public void Reset()
+    {
+        RunOnUi(() =>
+        {
+            HasLoaded = false;
+            PersonalPlaylists.Clear();
+            NewReleases.Clear();
+            EditorialPlaylists.Clear();
+            ChartTracks.Clear();
+            DetailTracks.Clear();
+            ActivePlaylist = null;
+            ActiveAlbum = null;
+            IsDetailOpen = false;
         });
     }
 }

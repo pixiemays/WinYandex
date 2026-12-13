@@ -567,11 +567,19 @@ public sealed partial class SearchViewModel : BaseViewModel
     [RelayCommand]
     public async Task LoadMoreTracksAsync()
     {
-        if (IsLoadingMoreTracks || IsSearching || !_hasMoreTracks ||
-            string.IsNullOrWhiteSpace(Query) || _resultsQuery != Query.Trim() ||
-            _searchCts == null || _searchCts.IsCancellationRequested) return;
-
-        var token = _searchCts.Token;
+        var currentCts = _searchCts;
+        CancellationToken token;
+        try
+        {
+            if (IsLoadingMoreTracks || IsSearching || !_hasMoreTracks ||
+                string.IsNullOrWhiteSpace(Query) || _resultsQuery != Query.Trim() ||
+                currentCts == null || currentCts.IsCancellationRequested) return;
+            token = currentCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
         var requestId = ++_loadMoreRequestId;
         var query = _resultsQuery;
         IsLoadingMoreTracks = true;
@@ -619,6 +627,7 @@ public sealed partial class SearchViewModel : BaseViewModel
     {
         if (track == null) return;
         AddRecentQuery(Query);
+        _audioPlayer.CurrentPlaybackMode = PlaybackMode.Custom;
         await _audioPlayer.PlayTrackAsync(track, Tracks.ToList()).ConfigureAwait(false);
     }
 
@@ -628,23 +637,12 @@ public sealed partial class SearchViewModel : BaseViewModel
         if (track == null) return;
 
         bool newLikedState = !track.IsLiked;
-        track.IsLiked = newLikedState;
-
-        try
+        bool saved = newLikedState
+            ? await _musicService.LikeTrackAsync(track.LibraryTrackId)
+            : await _musicService.UnlikeTrackAsync(track.LibraryTrackId);
+        if (saved)
         {
-            if (newLikedState)
-            {
-                await _musicService.LikeTrackAsync(track.Id);
-            }
-            else
-            {
-                await _musicService.UnlikeTrackAsync(track.Id);
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[ToggleLikeTrack Warning] {ex.Message}");
-            track.IsLiked = !newLikedState; // rollback on failure
+            track.IsLiked = newLikedState;
         }
     }
 

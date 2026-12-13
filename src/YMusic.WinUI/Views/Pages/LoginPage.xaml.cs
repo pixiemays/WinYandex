@@ -31,6 +31,14 @@ public sealed partial class LoginPage : Page
     private void Page_Unloaded(object sender, RoutedEventArgs e)
     {
         StopClipboardListener();
+        try
+        {
+            if (OAuthWebView?.CoreWebView2 != null)
+            {
+                OAuthWebView.CoreWebView2.SourceChanged -= OnWebViewSourceChanged;
+            }
+        }
+        catch { }
     }
 
     private void SignInWithBrowserButton_Click(object sender, RoutedEventArgs e)

@@ -4,6 +4,7 @@ namespace YMusic.WinUI.Services;
 
 public static class EnvironmentConfig
 {
+    private static readonly object _lock = new();
     private static readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
     private static bool _isLoaded;
 
@@ -13,9 +14,12 @@ public static class EnvironmentConfig
     {
         EnsureLoaded();
 
-        if (_values.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
+        lock (_lock)
         {
-            return val;
+            if (_values.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
+            {
+                return val;
+            }
         }
 
         string? envVal = Environment.GetEnvironmentVariable(key);
@@ -27,68 +31,85 @@ public static class EnvironmentConfig
         return defaultValue;
     }
 
+    public static void Remove(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return;
+        lock (_lock)
+        {
+            _values.Remove(key);
+        }
+        try
+        {
+            Environment.SetEnvironmentVariable(key, null);
+        }
+        catch { }
+    }
+
     public static void EnsureLoaded()
     {
-        if (_isLoaded)
+        lock (_lock)
         {
-            return;
-        }
-
-        _isLoaded = true;
-
-        var searchDirectories = new List<string>
-        {
-            AppContext.BaseDirectory,
-            Directory.GetCurrentDirectory()
-        };
-
-        try
-        {
-            string? current = Directory.GetCurrentDirectory();
-            while (!string.IsNullOrEmpty(current))
+            if (_isLoaded)
             {
-                if (!searchDirectories.Contains(current))
-                {
-                    searchDirectories.Add(current);
-                }
-                var parent = Directory.GetParent(current);
-                if (parent == null) break;
-                current = parent.FullName;
+                return;
             }
-        }
-        catch
-        {
-            // Ignore filesystem walk errors
-        }
 
-        try
-        {
-            var installedLocation = Windows.ApplicationModel.Package.Current?.InstalledLocation?.Path;
-            if (!string.IsNullOrWhiteSpace(installedLocation) && !searchDirectories.Contains(installedLocation))
+            var searchDirectories = new List<string>
             {
-                searchDirectories.Add(installedLocation);
-            }
-        }
-        catch
-        {
-            // Packaged identity might not be present in unpackaged mode
-        }
+                AppContext.BaseDirectory,
+                Directory.GetCurrentDirectory()
+            };
 
-        foreach (var dir in searchDirectories)
-        {
             try
             {
-                string envPath = Path.Combine(dir, ".env");
-                if (File.Exists(envPath))
+                string? current = Directory.GetCurrentDirectory();
+                while (!string.IsNullOrEmpty(current))
                 {
-                    LoadFromFile(envPath);
-                    break;
+                    if (!searchDirectories.Contains(current))
+                    {
+                        searchDirectories.Add(current);
+                    }
+                    var parent = Directory.GetParent(current);
+                    if (parent == null) break;
+                    current = parent.FullName;
                 }
             }
             catch
             {
-                // Continue searching
+                // Ignore filesystem walk errors
             }
+
+            try
+            {
+                var installedLocation = Windows.ApplicationModel.Package.Current?.InstalledLocation?.Path;
+                if (!string.IsNullOrWhiteSpace(installedLocation) && !searchDirectories.Contains(installedLocation))
+                {
+                    searchDirectories.Add(installedLocation);
+                }
+            }
+            catch
+            {
+                // Packaged identity might not be present in unpackaged mode
+            }
+
+            foreach (var dir in searchDirectories)
+            {
+                try
+                {
+                    string envPath = Path.Combine(dir, ".env");
+                    if (File.Exists(envPath))
+                    {
+                        LoadFromFile(envPath);
+                        break;
+                    }
+                }
+                catch
+                {
+                    // Continue searching
+                }
+            }
+
+            _isLoaded = true;
         }
     }
 

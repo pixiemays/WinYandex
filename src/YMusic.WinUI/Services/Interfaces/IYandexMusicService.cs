@@ -80,6 +80,7 @@ public interface IYandexMusicService
     Task SendRotorFeedbackAsync(string eventType, string stationType, string stationTag, string? trackId = null, string? batchId = null, double? totalPlayedSeconds = null, string? from = null, CancellationToken cancellationToken = default);
 
     Task<List<LyricLine>> GetTrackLyricsAsync(string trackId, string? title = null, string? artist = null, double durationSeconds = 0, bool? lyricsAvailable = null, CancellationToken cancellationToken = default);
+    Task<bool> EnrichLyricsWithGeniusSingersAsync(string trackId, string? title, string? artist, IList<LyricLine> syncedLines, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<Playlist>> GetPersonalPlaylistsAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Playlist>> GetEditorialPlaylistsAsync(CancellationToken cancellationToken = default);

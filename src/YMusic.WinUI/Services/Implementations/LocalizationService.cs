@@ -140,10 +140,23 @@ public sealed class LocalizationService : ILocalizationService
 
     private void NotifyLanguageChanged()
     {
-        LanguageChanged?.Invoke(this, _currentLanguage);
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentLanguage)));
+        void Raise()
+        {
+            LanguageChanged?.Invoke(this, _currentLanguage);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentLanguage)));
+        }
+
+        var dq = App.MainDispatcherQueue;
+        if (dq != null && !dq.HasThreadAccess)
+        {
+            dq.TryEnqueue(Raise);
+        }
+        else
+        {
+            Raise();
+        }
     }
 
     private static string NormalizeLanguageCode(string? code)

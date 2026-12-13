@@ -677,11 +677,14 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
     private async Task LoadLyricsForTrackAsync(Track track)
     {
-        _lyricsCts?.Cancel();
-        _lyricsCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _lyricsCts = cts;
-        var token = cts.Token;
+        var newCts = new CancellationTokenSource();
+        var oldCts = System.Threading.Interlocked.Exchange(ref _lyricsCts, newCts);
+        if (oldCts != null)
+        {
+            try { oldCts.Cancel(); } catch { }
+            try { oldCts.Dispose(); } catch { }
+        }
+        var token = newCts.Token;
 
         try
         {
@@ -715,9 +718,15 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                     }
                     Lyrics.ReplaceAll(lines);
                     HasLyrics = true;
-                    HasSyncedLyrics = lines.Any(l => l.HasTimestamp && l.Timestamp >= TimeSpan.Zero);
+                    bool isSynced = lines.Any(l => l.HasTimestamp && l.Timestamp >= TimeSpan.Zero);
+                    HasSyncedLyrics = isSynced;
                     LyricsStatusText = string.Empty;
                     UpdateActiveLyric(Position);
+
+                    if (isSynced && !string.IsNullOrWhiteSpace(track.ArtistNames))
+                    {
+                        _ = EnrichSyncedLyricsInBackgroundAsync(track, lines, token);
+                    }
                 }
                 else
                 {
@@ -767,6 +776,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
         RunOnUi(() =>
         {
+            if (_isUserSeeking) return;
             Position = position;
             PositionSeconds = position.TotalSeconds;
             if (IsNowPlayingDrawerOpen)
@@ -786,6 +796,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         for (int i = 0; i < Lyrics.Count; i++)
         {
             var line = Lyrics[i];
+            if (line.IsSectionHeader) continue;
             var nextTimestamp = (i + 1 < Lyrics.Count) ? Lyrics[i + 1].EffectiveTimestamp : TimeSpan.MaxValue;
 
             if (position >= line.EffectiveTimestamp && position < nextTimestamp)
@@ -832,6 +843,43 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
             ActiveLyricLine = currentActive;
             ActiveLyricChanged?.Invoke(this, currentActive);
         }
+    }
+
+    private async Task EnrichSyncedLyricsInBackgroundAsync(Track track, List<LyricLine> lines, CancellationToken token)
+    {
+        try
+        {
+            var workingCopy = lines.Select(l => new LyricLine
+            {
+                Timestamp = l.Timestamp,
+                Text = l.Text
+            }).ToList();
+
+            bool enriched = await _musicService.EnrichLyricsWithGeniusSingersAsync(
+                track.Id,
+                track.FullTitle,
+                track.ArtistNames,
+                workingCopy,
+                token).ConfigureAwait(false);
+
+            if (!enriched || token.IsCancellationRequested) return;
+
+            RunOnUi(() =>
+            {
+                if (token.IsCancellationRequested || !Track.IsSameTrackId(CurrentTrack?.Id, track.Id)) return;
+                for (int i = 0; i < lines.Count && i < workingCopy.Count; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(workingCopy[i].SectionLabel) ||
+                        !string.IsNullOrWhiteSpace(workingCopy[i].SingerName))
+                    {
+                        lines[i].SectionLabel = workingCopy[i].SectionLabel;
+                        lines[i].SingerName = workingCopy[i].SingerName;
+                    }
+                }
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     [RelayCommand]
@@ -935,7 +983,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private async Task SetAudioQualityPreference(string preferenceString)
+    private Task SetAudioQualityPreference(string preferenceString)
     {
         if (Enum.TryParse<AudioQualityPreference>(preferenceString, true, out var preference))
         {
@@ -953,12 +1001,8 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                 AudioQualityPreference.Mp3Preferred => "Stream Quality: MP3 Preferred (320 kbps)",
                 _ => "Stream Quality: Best Available Bitrate"
             };
-
-            if (CurrentTrack != null)
-            {
-                await _audioPlayer.ReloadCurrentTrackQualityAsync().ConfigureAwait(false);
-            }
         }
+        return Task.CompletedTask;
     }
 
     partial void OnVolumeChanged(double value)
@@ -1119,6 +1163,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         if (CurrentTrack == null) return;
 
         string trackId = CurrentTrack.Id;
+        string libraryTrackId = CurrentTrack.LibraryTrackId;
         var isEn = Loc?.CurrentLanguage == "en";
 
         if (IsCurrentTrackDisliked)
@@ -1137,39 +1182,18 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         }
 
         bool currentlyLiked = IsCurrentTrackLiked;
-        IsCurrentTrackLiked = !currentlyLiked;
+        bool saved = currentlyLiked
+            ? await _musicService.UnlikeTrackAsync(libraryTrackId)
+            : await _musicService.LikeTrackAsync(libraryTrackId);
+        if (!saved)
+        {
+            ShowToast(GetLocString("TrackToast_LikeChangeFailed", isEn ? "Couldn't update favorites" : "Не удалось обновить избранное"));
+            return;
+        }
 
-        try
-        {
-            if (!currentlyLiked)
-            {
-                bool ok = await _musicService.LikeTrackAsync(trackId).ConfigureAwait(false);
-                if (!ok)
-                {
-                    RunOnUi(() => IsCurrentTrackLiked = false);
-                }
-                else
-                {
-                    ShowToast(GetLocString("TrackToast_Liked", isEn ? "Added to favorites" : "Добавлено в избранное"));
-                }
-            }
-            else
-            {
-                bool ok = await _musicService.UnlikeTrackAsync(trackId).ConfigureAwait(false);
-                if (!ok)
-                {
-                    RunOnUi(() => IsCurrentTrackLiked = true);
-                }
-                else
-                {
-                    ShowToast(GetLocString("TrackToast_Unliked", isEn ? "Removed from favorites" : "Удалено из избранного"));
-                }
-            }
-        }
-        catch
-        {
-            RunOnUi(() => IsCurrentTrackLiked = currentlyLiked);
-        }
+        ShowToast(currentlyLiked
+            ? GetLocString("TrackToast_Unliked", isEn ? "Removed from favorites" : "Удалено из избранного")
+            : GetLocString("TrackToast_Liked", isEn ? "Added to favorites" : "Добавлено в избранное"));
     }
 
     [RelayCommand]
@@ -1334,17 +1358,18 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
     [RelayCommand]
     public async Task StartTrackWaveAsync()
     {
-        if (CurrentTrack == null) return;
+        var track = CurrentTrack;
+        if (track == null) return;
 
         try
         {
             var waveVm = App.GetService<WaveViewModel>();
-            await waveVm.StartWaveForTrackAsync(CurrentTrack).ConfigureAwait(false);
+            await waveVm.StartWaveForTrackAsync(track).ConfigureAwait(false);
 
             var isEn = Loc?.CurrentLanguage == "en";
             ShowToast(isEn
-                ? $"My Wave tuned to \"{CurrentTrack.Title}\""
-                : $"Моя волна настроена по треку «{CurrentTrack.Title}»");
+                ? $"My Wave tuned to \"{track.Title}\""
+                : $"Моя волна настроена по треку «{track.Title}»");
         }
         catch (Exception ex)
         {
@@ -1672,8 +1697,11 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         catch { }
     }
 
+    private int _toastVersion;
+
     public void ShowToast(string message)
     {
+        int version = System.Threading.Interlocked.Increment(ref _toastVersion);
         RunOnUi(() =>
         {
             ToastMessage = message;
@@ -1682,7 +1710,16 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
         _ = Task.Delay(3000).ContinueWith(_ =>
         {
-            RunOnUi(() => IsToastOpen = false);
+            if (System.Threading.Volatile.Read(ref _toastVersion) == version)
+            {
+                RunOnUi(() =>
+                {
+                    if (System.Threading.Volatile.Read(ref _toastVersion) == version)
+                    {
+                        IsToastOpen = false;
+                    }
+                });
+            }
         });
     }
 }

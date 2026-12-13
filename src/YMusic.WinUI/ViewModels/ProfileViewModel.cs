@@ -749,17 +749,20 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
         try
         {
-            await RefreshProfileAsync();
-            CalculateCacheSize();
+            await RefreshProfileAsync().ConfigureAwait(false);
+            RunOnUi(() =>
+            {
+                CalculateCacheSize();
 
-            if (CommunityThemes.Count == 0)
-            {
-                _ = LoadCommunityThemesAsync();
-            }
-            else
-            {
-                UpdateCommunityThemesState();
-            }
+                if (CommunityThemes.Count == 0)
+                {
+                    _ = LoadCommunityThemesAsync();
+                }
+                else
+                {
+                    UpdateCommunityThemesState();
+                }
+            });
         }
         finally
         {
@@ -2462,6 +2465,7 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
     private void RefreshThemeOptionsInternal()
     {
+        bool wasInitializing = _isInitializingSettings;
         _isInitializingSettings = true;
         try
         {
@@ -2513,22 +2517,25 @@ public sealed partial class ProfileViewModel : BaseViewModel
         }
         finally
         {
-            _isInitializingSettings = false;
+            _isInitializingSettings = wasInitializing;
         }
     }
 
     public void UpdateCommunityThemesState()
     {
-        string currentTheme = _settingsService.AppTheme;
-        string activeCustomId = currentTheme.StartsWith("custom:", StringComparison.OrdinalIgnoreCase)
-            ? currentTheme.Substring("custom:".Length).Trim()
-            : currentTheme.Trim();
-
-        foreach (var item in CommunityThemes)
+        RunOnUi(() =>
         {
-            item.IsInstalled = _customThemeService.Themes.Any(t => t.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
-            item.IsActive = item.IsInstalled && activeCustomId.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
-        }
+            string currentTheme = _settingsService.AppTheme;
+            string activeCustomId = currentTheme.StartsWith("custom:", StringComparison.OrdinalIgnoreCase)
+                ? currentTheme.Substring("custom:".Length).Trim()
+                : currentTheme.Trim();
+
+            foreach (var item in CommunityThemes)
+            {
+                item.IsInstalled = _customThemeService.Themes.Any(t => t.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase));
+                item.IsActive = item.IsInstalled && activeCustomId.Equals(item.Id, StringComparison.OrdinalIgnoreCase);
+            }
+        });
     }
 
     [RelayCommand]

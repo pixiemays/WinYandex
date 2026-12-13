@@ -205,11 +205,14 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
 
     private void OnFileSystemChanged(object sender, FileSystemEventArgs e)
     {
-        _debounceTimer?.Dispose();
-        _debounceTimer = new Timer(_ =>
+        lock (_lock)
         {
-            ReloadThemesInternal();
-        }, null, 250, Timeout.Infinite);
+            _debounceTimer?.Dispose();
+            _debounceTimer = new Timer(_ =>
+            {
+                ReloadThemesInternal();
+            }, null, 250, Timeout.Infinite);
+        }
     }
 
     public CustomTheme? GetThemeById(string idOrKey)
@@ -400,8 +403,11 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                     var themeService = App.GetService<IThemeService>();
                     themeService?.ApplyTheme($"custom:{existing.Id}");
 
+                    bool isEn = App.Loc?.CurrentLanguage == "en";
                     var playerBar = App.GetService<PlayerBarViewModel>();
-                    playerBar?.ShowToast($"Тема «{existing.Name}» применена!");
+                    playerBar?.ShowToast(isEn
+                        ? $"Theme \"{existing.Name}\" applied!"
+                        : $"Тема «{existing.Name}» применена!");
                 });
                 return true;
             }
@@ -424,8 +430,11 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                     var themeService = App.GetService<IThemeService>();
                     themeService?.ApplyTheme($"custom:{installed.Id}");
 
+                    bool isEn = App.Loc?.CurrentLanguage == "en";
                     var playerBar = App.GetService<PlayerBarViewModel>();
-                    playerBar?.ShowToast($"Тема «{installed.Name}» успешно установлена и применена!");
+                    playerBar?.ShowToast(isEn
+                        ? $"Theme \"{installed.Name}\" installed and applied!"
+                        : $"Тема «{installed.Name}» успешно установлена и применена!");
                 });
                 return true;
             }
@@ -433,8 +442,11 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
             {
                 App.MainDispatcherQueue?.TryEnqueue(() =>
                 {
+                    bool isEn = App.Loc?.CurrentLanguage == "en";
                     var playerBar = App.GetService<PlayerBarViewModel>();
-                    playerBar?.ShowToast("Не удалось загрузить тему: ссылка недоступна или файл поврежден");
+                    playerBar?.ShowToast(isEn
+                        ? "Failed to download theme: link unavailable or file corrupted"
+                        : "Не удалось загрузить тему: ссылка недоступна или файл поврежден");
                 });
             }
         }
@@ -465,19 +477,27 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                     {
                         App.MainDispatcherQueue?.TryEnqueue(async () =>
                         {
-                            var loginVm = App.GetService<LoginViewModel>();
-                            if (loginVm != null)
+                            try
                             {
-                                bool ok = await loginVm.LoginWithOAuthTokenAsync(token);
-                                var playerBar = App.GetService<PlayerBarViewModel>();
-                                if (ok)
+                                var loginVm = App.GetService<LoginViewModel>();
+                                if (loginVm != null)
                                 {
-                                    playerBar?.ShowToast("Вход выполнен успешно! Добро пожаловать.");
+                                    bool ok = await loginVm.LoginWithOAuthTokenAsync(token);
+                                    bool isEn = App.Loc?.CurrentLanguage == "en";
+                                    var playerBar = App.GetService<PlayerBarViewModel>();
+                                    if (ok)
+                                    {
+                                        playerBar?.ShowToast(isEn ? "Signed in successfully! Welcome." : "Вход выполнен успешно! Добро пожаловать.");
+                                    }
+                                    else
+                                    {
+                                        playerBar?.ShowToast(isEn ? "Authorization error: invalid token" : "Ошибка авторизации: неверный токен");
+                                    }
                                 }
-                                else
-                                {
-                                    playerBar?.ShowToast("Ошибка авторизации: неверный токен");
-                                }
+                            }
+                            catch (Exception authEx)
+                            {
+                                Debug.WriteLine($"[CustomThemeService] Auth callback error: {authEx.Message}");
                             }
                         });
                         return;
@@ -504,20 +524,38 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                     {
                         theme = await InstallFromUrlAsync(url);
                     }
+                    else if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        theme = GetThemeById(id);
+                        if (theme == null)
+                        {
+                            var community = await FetchCommunityThemesAsync();
+                            var match = community.FirstOrDefault(c => c.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+                            if (match != null && !string.IsNullOrWhiteSpace(match.DownloadUrl))
+                            {
+                                theme = await InstallFromUrlAsync(match.DownloadUrl);
+                            }
+                        }
+                    }
 
+                    bool isEn = App.Loc?.CurrentLanguage == "en";
                     if (theme != null)
                     {
                         App.MainDispatcherQueue?.TryEnqueue(() =>
                         {
                             App.GetService<IThemeService>()?.ApplyTheme($"custom:{theme.Id}");
-                            App.GetService<PlayerBarViewModel>()?.ShowToast($"Тема «{theme.Name}» установлена и применена!");
+                            App.GetService<PlayerBarViewModel>()?.ShowToast(isEn
+                                ? $"Theme \"{theme.Name}\" installed and applied!"
+                                : $"Тема «{theme.Name}» установлена и применена!");
                         });
                     }
                     else
                     {
                         App.MainDispatcherQueue?.TryEnqueue(() =>
                         {
-                            App.GetService<PlayerBarViewModel>()?.ShowToast("Не удалось загрузить тему: файл не найден или ссылка недоступна");
+                            App.GetService<PlayerBarViewModel>()?.ShowToast(isEn
+                                ? "Failed to load theme: file not found or link unavailable"
+                                : "Не удалось загрузить тему: файл не найден или ссылка недоступна");
                         });
                     }
                     return;
@@ -530,19 +568,24 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                     if (File.Exists(trimmed))
                     {
                         var theme = await ImportThemeFileAsync(trimmed);
+                        bool isEn = App.Loc?.CurrentLanguage == "en";
                         if (theme != null)
                         {
                             App.MainDispatcherQueue?.TryEnqueue(() =>
                             {
                                 App.GetService<IThemeService>()?.ApplyTheme($"custom:{theme.Id}");
-                                App.GetService<PlayerBarViewModel>()?.ShowToast($"Тема «{theme.Name}» установлена и применена!");
+                                App.GetService<PlayerBarViewModel>()?.ShowToast(isEn
+                                    ? $"Theme \"{theme.Name}\" installed and applied!"
+                                    : $"Тема «{theme.Name}» установлена и применена!");
                             });
                         }
                         else
                         {
                             App.MainDispatcherQueue?.TryEnqueue(() =>
                             {
-                                App.GetService<PlayerBarViewModel>()?.ShowToast("Ошибка при установке файла темы");
+                                App.GetService<PlayerBarViewModel>()?.ShowToast(isEn
+                                    ? "Error installing theme file"
+                                    : "Ошибка при установке файла темы");
                             });
                         }
                     }
@@ -551,9 +594,12 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
             catch (Exception ex)
             {
                 Debug.WriteLine($"[CustomThemeService] HandleActivation error: {ex.Message}");
+                bool isEn = App.Loc?.CurrentLanguage == "en";
                 App.MainDispatcherQueue?.TryEnqueue(() =>
                 {
-                    App.GetService<PlayerBarViewModel>()?.ShowToast($"Ошибка обработки ссылки: {ex.Message}");
+                    App.GetService<PlayerBarViewModel>()?.ShowToast(isEn
+                        ? $"Link handling error: {ex.Message}"
+                        : $"Ошибка обработки ссылки: {ex.Message}");
                 });
             }
         });

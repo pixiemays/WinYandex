@@ -86,7 +86,20 @@ public sealed partial class GameOverlayWindow : Window
             _eqTimer.Stop();
             HideWindow();
         };
+
+        Closed += (_, _) =>
+        {
+            _hideTimer.Stop();
+            _eqTimer.Stop();
+            _fadeStoryboard?.Stop();
+            if (_hWnd != IntPtr.Zero && _subclassDelegate != null)
+            {
+                RemoveWindowSubclass(_hWnd, _subclassDelegate, (UIntPtr)101);
+            }
+        };
     }
+
+    private bool _isHiding;
 
     public void ShowOverlay(Track? track, string actionBadge, bool isLiked, bool isPlaying)
     {
@@ -94,14 +107,15 @@ public sealed partial class GameOverlayWindow : Window
         {
             try
             {
+                bool isEn = App.Loc?.CurrentLanguage == "en";
                 ActionBadgeText.Text = string.IsNullOrWhiteSpace(actionBadge) ? "WINYANDEX HUD" : actionBadge.ToUpperInvariant();
 
                 if (track != null)
                 {
-                    TitleText.Text = track.Title ?? "Без названия";
+                    TitleText.Text = track.Title ?? (isEn ? "Untitled" : "Без названия");
                     ArtistText.Text = track.Artists?.Count > 0
                         ? string.Join(", ", track.Artists.Select(a => a.Name))
-                        : "Неизвестный исполнитель";
+                        : (isEn ? "Unknown Artist" : "Неизвестный исполнитель");
 
                     string? coverUrl = track.CoverUrl;
                     if (!string.IsNullOrWhiteSpace(coverUrl) && Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri))
@@ -119,8 +133,8 @@ public sealed partial class GameOverlayWindow : Window
                 }
                 else
                 {
-                    TitleText.Text = "Трек не выбран";
-                    ArtistText.Text = "Ожидание воспроизведения";
+                    TitleText.Text = isEn ? "No track selected" : "Трек не выбран";
+                    ArtistText.Text = isEn ? "Waiting for playback" : "Ожидание воспроизведения";
                     CoverImage.Source = null;
                 }
 
@@ -146,8 +160,10 @@ public sealed partial class GameOverlayWindow : Window
                     _eqTimer.Stop();
                 }
 
-                if (!_isCardVisible)
+                if (_isHiding || !_isCardVisible)
                 {
+                    _isHiding = false;
+                    _fadeStoryboard?.Stop();
                     PlayEntranceAnimation();
                 }
                 else
@@ -219,6 +235,7 @@ public sealed partial class GameOverlayWindow : Window
             return;
         }
 
+        _isHiding = true;
         _fadeStoryboard?.Stop();
 
         var fade = new DoubleAnimation
@@ -231,21 +248,24 @@ public sealed partial class GameOverlayWindow : Window
         Storyboard.SetTarget(fade, RootCard);
         Storyboard.SetTargetProperty(fade, "Opacity");
 
-        _fadeStoryboard = new Storyboard();
-        _fadeStoryboard.Children.Add(fade);
+        var exitSb = new Storyboard();
+        exitSb.Children.Add(fade);
+        _fadeStoryboard = exitSb;
 
         void OnCompletedHandler(object? sender, object e)
         {
-            if (_fadeStoryboard != null)
+            exitSb.Completed -= OnCompletedHandler;
+            if (!_isHiding)
             {
-                _fadeStoryboard.Completed -= OnCompletedHandler;
+                return;
             }
+            _isHiding = false;
             _isCardVisible = false;
             onCompleted?.Invoke();
         }
 
-        _fadeStoryboard.Completed += OnCompletedHandler;
-        _fadeStoryboard.Begin();
+        exitSb.Completed += OnCompletedHandler;
+        exitSb.Begin();
     }
 
     private void PlayUpdatePulse()
@@ -368,6 +388,9 @@ public sealed partial class GameOverlayWindow : Window
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass, IntPtr dwRefData);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass);
 
     [DllImport("comctl32.dll", SetLastError = true)]
     private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);

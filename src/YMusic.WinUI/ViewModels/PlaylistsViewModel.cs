@@ -528,49 +528,61 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             ? "Fetching track list from Spotify..."
             : "Получение списка треков из Spotify...";
 
-        var spotifyData = await _spotifyImportService.FetchSpotifyPlaylistAsync(ImportUrl);
-        if (spotifyData == null || spotifyData.Tracks.Count == 0)
+        try
         {
-            IsImporting = false;
-            ImportStatusText = Loc?.CurrentLanguage == "en"
-                ? "Failed to load tracks from Spotify. Please check the URL or your network."
-                : "Не удалось загрузить треки из Spotify. Проверьте ссылку или сетевое подключение.";
-            return;
+            var spotifyData = await _spotifyImportService.FetchSpotifyPlaylistAsync(ImportUrl);
+            if (spotifyData == null || spotifyData.Tracks.Count == 0)
+            {
+                ImportStatusText = Loc?.CurrentLanguage == "en"
+                    ? "Failed to load tracks from Spotify. Please check the URL or your network."
+                    : "Не удалось загрузить треки из Spotify. Проверьте ссылку или сетевое подключение.";
+                return;
+            }
+
+            string targetTitle = !string.IsNullOrWhiteSpace(ImportCustomTitle)
+                ? ImportCustomTitle
+                : spotifyData.Title;
+
+            var progress = new Progress<ImportProgressReport>(report =>
+            {
+                RunOnUi(() =>
+                {
+                    ImportProgressValue = report.Total > 0 ? (double)report.Current / report.Total * 100.0 : 0.0;
+                    ImportStatusText = Loc?.CurrentLanguage == "en"
+                        ? $"Searching Yandex Music: {report.Current} / {report.Total} (found: {report.FoundCount})...\n{report.CurrentTrackName}"
+                        : $"Поиск треков в Яндекс Музыке: {report.Current} / {report.Total} (найдено: {report.FoundCount})...\n{report.CurrentTrackName}";
+                });
+            });
+
+            var result = await _spotifyImportService.ImportToYandexAsync(
+                spotifyData,
+                targetTitle,
+                progress);
+
+            await RunOnUiAsync(() =>
+            {
+                IsImportFinished = true;
+                LastImportedPlaylist = result.CreatedPlaylist;
+
+                ImportResultSummary = Loc?.CurrentLanguage == "en"
+                    ? $"Successfully imported {result.FoundTracks} of {result.TotalTracks} tracks into \"{result.CreatedPlaylist?.Title ?? targetTitle}\"!"
+                    : $"Успешно импортировано {result.FoundTracks} из {result.TotalTracks} треков в плейлист «{result.CreatedPlaylist?.Title ?? targetTitle}»!";
+            });
+
+            await LoadPlaylistsAsync();
         }
-
-        string targetTitle = !string.IsNullOrWhiteSpace(ImportCustomTitle)
-            ? ImportCustomTitle
-            : spotifyData.Title;
-
-        var progress = new Progress<ImportProgressReport>(report =>
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine($"[StartImportAsync error] {ex.Message}");
             RunOnUi(() =>
             {
-                ImportProgressValue = (double)report.Current / report.Total * 100.0;
-                ImportStatusText = Loc?.CurrentLanguage == "en"
-                    ? $"Searching Yandex Music: {report.Current} / {report.Total} (found: {report.FoundCount})...\n{report.CurrentTrackName}"
-                    : $"Поиск треков в Яндекс Музыке: {report.Current} / {report.Total} (найдено: {report.FoundCount})...\n{report.CurrentTrackName}";
+                ImportStatusText = ex.Message;
             });
-        });
-
-        var result = await _spotifyImportService.ImportToYandexAsync(
-            spotifyData,
-            targetTitle,
-            progress);
-
-        RunOnUi(async () =>
+        }
+        finally
         {
-            IsImporting = false;
-            IsImportFinished = true;
-            LastImportedPlaylist = result.CreatedPlaylist;
-
-            ImportResultSummary = Loc?.CurrentLanguage == "en"
-                ? $"Successfully imported {result.FoundTracks} of {result.TotalTracks} tracks into \"{result.CreatedPlaylist?.Title ?? targetTitle}\"!"
-                : $"Успешно импортировано {result.FoundTracks} из {result.TotalTracks} треков в плейлист «{result.CreatedPlaylist?.Title ?? targetTitle}»!";
-
-            // Refresh user playlists
-            await LoadPlaylistsAsync();
-        });
+            RunOnUi(() => IsImporting = false);
+        }
     }
 
     [RelayCommand]
@@ -777,7 +789,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
 
             if (ok)
             {
-                var matching = Playlists.Where(p => (p.Uid == target.Uid && p.Kind == target.Kind) || (p.Kind == target.Kind && p.Kind != 0)).ToList();
+                var matching = Playlists.Where(p => p.Uid == target.Uid && p.Kind == target.Kind).ToList();
                 foreach (var p in matching)
                 {
                     Playlists.Remove(p);
@@ -824,7 +836,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     {
         if (track == null || SelectedPlaylist == null || !IsSelectedPlaylistOwned) return;
 
-        int index = SelectedPlaylistTracks.IndexOf(track);
+        int index = _allSelectedTracks.IndexOf(track);
         if (index < 0) return;
 
         try
@@ -914,7 +926,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                     playlist.IsLiked = _musicService.IsPlaylistLiked(playlist.Uid, playlist.Kind);
                     if (playlist.IsPinned)
                     {
-                        _pinnedItemsService.PinPlaylist(playlist.Uid, playlist.Kind, playlist.Title, playlist.CoverUrl);
+                        _pinnedItemsService.UpdatePinnedMetadata(playlist.PinKey, playlist.Title, playlist.CoverUrl);
                     }
                 }
                 var sortedPlaylists = playlists
@@ -934,7 +946,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                     album.IsLiked = true;
                     if (album.IsPinned)
                     {
-                        _pinnedItemsService.PinAlbum(album.Id, album.Title, album.CoverUrl);
+                        _pinnedItemsService.UpdatePinnedMetadata(album.PinKey, album.Title, album.CoverUrl);
                     }
                 }
                 var sortedAlbums = albums
@@ -1038,7 +1050,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 }
             }
 
-            RunOnUi(() =>
+            await RunOnUiAsync(() =>
             {
                 if (SelectedPlaylist?.Uid != playlist.Uid || SelectedPlaylist?.Kind != playlist.Kind) return;
 
@@ -1299,7 +1311,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 }
             }
 
-            RunOnUi(() =>
+            await RunOnUiAsync(() =>
             {
                 if (SelectedAlbum?.Id != album.Id) return;
 
@@ -1508,15 +1520,12 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         if (track == null) return;
 
         bool targetLiked = !(track.IsLiked || _musicService.IsTrackLiked(track.Id));
-        track.IsLiked = targetLiked;
-
-        if (targetLiked)
+        bool saved = targetLiked
+            ? await _musicService.LikeTrackAsync(track.LibraryTrackId)
+            : await _musicService.UnlikeTrackAsync(track.LibraryTrackId);
+        if (saved)
         {
-            await _musicService.LikeTrackAsync(track.Id).ConfigureAwait(false);
-        }
-        else
-        {
-            await _musicService.UnlikeTrackAsync(track.Id).ConfigureAwait(false);
+            track.IsLiked = targetLiked;
         }
     }
 
@@ -1583,8 +1592,11 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TogglePlaylistLike Error] {ex.Message}");
-            playlist.IsLiked = !willLike;
-            OnPropertyChanged(nameof(IsDetailLiked));
+            RunOnUi(() =>
+            {
+                playlist.IsLiked = !willLike;
+                OnPropertyChanged(nameof(IsDetailLiked));
+            });
         }
     }
 
@@ -1633,11 +1645,28 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[ToggleAlbumLike Error] {ex.Message}");
-            album.IsLiked = !willLike;
-            OnPropertyChanged(nameof(IsDetailLiked));
-            OnPropertyChanged(nameof(DetailPlayButtonText));
-            OnPropertyChanged(nameof(DetailPlayButtonGlyph));
+            RunOnUi(() =>
+            {
+                album.IsLiked = !willLike;
+                OnPropertyChanged(nameof(IsDetailLiked));
+                OnPropertyChanged(nameof(DetailPlayButtonText));
+                OnPropertyChanged(nameof(DetailPlayButtonGlyph));
+            });
         }
+    }
+
+    public void Reset()
+    {
+        RunOnUi(() =>
+        {
+            Playlists.Clear();
+            LikedAlbums.Clear();
+            _allSelectedTracks.Clear();
+            SelectedPlaylistTracks.Clear();
+            SelectedPlaylist = null;
+            SelectedAlbum = null;
+            IsDetailOpen = false;
+        });
     }
 
     [RelayCommand]

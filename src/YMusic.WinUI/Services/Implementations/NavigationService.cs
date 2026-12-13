@@ -40,25 +40,24 @@ public sealed class NavigationService : INavigationService
         if (album == null || _shellWindow == null) return;
 
         var playlistsVm = App.GetService<PlaylistsViewModel>();
-
-        // If this album is already open and visible on PlaylistsPage, do nothing
-        if (playlistsVm.IsDetailOpen && playlistsVm.SelectedAlbum?.Id == album.Id &&
-            _shellWindow.IsPlaylistsPageActive &&
-            _shellWindow.CurrentPlaylistsPage?.IsDetailViewVisible == true)
-        {
-            if (isFromPinned)
-            {
-                playlistsVm.IsBackButtonVisible = false;
-            }
-            return;
-        }
-
         var tcs = new TaskCompletionSource();
 
         void Execute()
         {
             try
             {
+                // If this album is already open and visible on PlaylistsPage, do nothing
+                if (playlistsVm.IsDetailOpen && playlistsVm.SelectedAlbum?.Id == album.Id &&
+                    _shellWindow.IsPlaylistsPageActive &&
+                    _shellWindow.CurrentPlaylistsPage?.IsDetailViewVisible == true)
+                {
+                    if (isFromPinned)
+                    {
+                        playlistsVm.IsBackButtonVisible = false;
+                    }
+                    tcs.TrySetResult();
+                    return;
+                }
                 async System.Threading.Tasks.Task LoadAsync()
                 {
                     try
@@ -128,28 +127,27 @@ public sealed class NavigationService : INavigationService
         if (playlist == null || _shellWindow == null) return;
 
         var playlistsVm = App.GetService<PlaylistsViewModel>();
-
-        // If this playlist is already open and visible on PlaylistsPage, do nothing
-        if (playlistsVm.IsDetailOpen &&
-            playlistsVm.SelectedPlaylist?.Uid == playlist.Uid &&
-            playlistsVm.SelectedPlaylist?.Kind == playlist.Kind &&
-            playlistsVm.SelectedAlbum == null &&
-            _shellWindow.IsPlaylistsPageActive &&
-            _shellWindow.CurrentPlaylistsPage?.IsDetailViewVisible == true)
-        {
-            if (isFromPinned)
-            {
-                playlistsVm.IsBackButtonVisible = false;
-            }
-            return;
-        }
-
         var tcs = new TaskCompletionSource();
 
         void Execute()
         {
             try
             {
+                // If this playlist is already open and visible on PlaylistsPage, do nothing
+                if (playlistsVm.IsDetailOpen &&
+                    playlistsVm.SelectedPlaylist?.Uid == playlist.Uid &&
+                    playlistsVm.SelectedPlaylist?.Kind == playlist.Kind &&
+                    playlistsVm.SelectedAlbum == null &&
+                    _shellWindow.IsPlaylistsPageActive &&
+                    _shellWindow.CurrentPlaylistsPage?.IsDetailViewVisible == true)
+                {
+                    if (isFromPinned)
+                    {
+                        playlistsVm.IsBackButtonVisible = false;
+                    }
+                    tcs.TrySetResult();
+                    return;
+                }
                 async System.Threading.Tasks.Task LoadAsync()
                 {
                     try
@@ -214,9 +212,10 @@ public sealed class NavigationService : INavigationService
         {
             try
             {
-                _ = _shellWindow.NavigateToArtistAsync(artist).ContinueWith(_ =>
+                _ = _shellWindow.NavigateToArtistAsync(artist).ContinueWith(t =>
                 {
-                    tcs.TrySetResult();
+                    if (t.IsFaulted && t.Exception != null) tcs.TrySetException(t.Exception.InnerExceptions);
+                    else tcs.TrySetResult();
                 });
             }
             catch (Exception ex)
@@ -248,9 +247,10 @@ public sealed class NavigationService : INavigationService
         {
             try
             {
-                _ = _shellWindow.NavigateToArtistByIdAsync(artistId, artistName).ContinueWith(_ =>
+                _ = _shellWindow.NavigateToArtistByIdAsync(artistId, artistName).ContinueWith(t =>
                 {
-                    tcs.TrySetResult();
+                    if (t.IsFaulted && t.Exception != null) tcs.TrySetException(t.Exception.InnerExceptions);
+                    else tcs.TrySetResult();
                 });
             }
             catch (Exception ex)

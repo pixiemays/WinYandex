@@ -14,6 +14,7 @@ public sealed class LyricsOffsetService : ILyricsOffsetService
 {
     private readonly string _filePath;
     private readonly object _lock = new();
+    private readonly object _saveFileLock = new();
     private readonly ConcurrentDictionary<string, double> _userOffsets = new(StringComparer.OrdinalIgnoreCase);
 
     public event EventHandler<string>? OffsetChanged;
@@ -91,14 +92,19 @@ public sealed class LyricsOffsetService : ILyricsOffsetService
 
         _ = System.Threading.Tasks.Task.Run(() =>
         {
-            try
+            lock (_saveFileLock)
             {
-                string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_filePath, json);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[LyricsOffsetService] Save error: {ex.Message}");
+                try
+                {
+                    string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+                    string tmpPath = _filePath + ".tmp";
+                    File.WriteAllText(tmpPath, json);
+                    File.Move(tmpPath, _filePath, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[LyricsOffsetService] Save error: {ex.Message}");
+                }
             }
         });
     }

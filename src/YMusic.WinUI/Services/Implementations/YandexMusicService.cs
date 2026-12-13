@@ -15,21 +15,33 @@ using YMusic.WinUI.Services.Interfaces;
 
 namespace YMusic.WinUI.Services.Implementations;
 
-public sealed partial class YandexMusicService : IYandexMusicService
+public sealed partial class YandexMusicService : IYandexMusicService, IDisposable
 {
     private const string ApiBaseUrl = "https://api.music.yandex.net/";
     private const string UserAgentHeader = "YandexMusicDesktopAppWindows/5.29.1";
     private const string ClientHeader = "YandexMusicDesktopAppWindows/5.29.1";
+    private const int MaxCacheEntries = 200;
 
     private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
+    private static readonly HttpClient _externalDownloadClient = new()
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly ICredentialStorageService? _credentialStorage;
     private readonly HashSet<string> _likedTrackIds = new();
+    private readonly SemaphoreSlim _trackLikesGate = new(1, 1);
     private readonly HashSet<string> _dislikedTrackIds = new();
     private readonly HashSet<long> _likedAlbumIds = new();
     private readonly HashSet<long> _presavedAlbumIds = new();
     private readonly HashSet<string> _likedPlaylistKeys = new();
     private readonly HashSet<long> _likedArtistIds = new();
+    private bool _likedTracksLoaded;
+    private bool _dislikedTracksLoaded;
+    private bool _likedAlbumsLoaded;
+    private bool _likedPlaylistsLoaded;
+    private bool _likedArtistsLoaded;
     private readonly ConcurrentDictionary<string, List<LyricLine>> _lyricsCache = new();
     private readonly ConcurrentDictionary<long, (Album Album, DateTime CachedAt)> _albumWithTracksCache = new();
     private readonly ConcurrentDictionary<string, (Playlist Playlist, DateTime CachedAt)> _playlistWithTracksCache = new();
@@ -69,6 +81,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
     public YandexMusicService(ICredentialStorageService? credentialStorage = null, HttpClient? httpClient = null)
     {
         _credentialStorage = credentialStorage;
+        _ownsHttpClient = httpClient == null;
         _httpClient = httpClient ?? new HttpClient(YandexBypassProxy.CreateHandler(TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(15)));
         _httpClient.BaseAddress = new Uri(ApiBaseUrl);
         _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHeader);
@@ -94,21 +107,56 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public void SetOAuthToken(string token)
     {
-        _token = token?.Trim();
-        if (!string.IsNullOrWhiteSpace(_token))
+        string? newToken = token?.Trim();
+        bool changed = !string.Equals(_token, newToken, StringComparison.Ordinal);
+        _token = newToken;
+
+        // Never attach Authorization to _httpClient.DefaultRequestHeaders so external CDN/lyrics URLs never receive OAuth tokens.
+        _httpClient.DefaultRequestHeaders.Authorization = null;
+
+        if (string.IsNullOrWhiteSpace(_token) || changed)
         {
-            _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("OAuth", _token);
-        }
-        else
-        {
-            _httpClient.DefaultRequestHeaders.Authorization = null;
+            _cachedUserId = null;
+            _likedTracksLoaded = false;
+            _dislikedTracksLoaded = false;
+            _likedAlbumsLoaded = false;
+            _likedPlaylistsLoaded = false;
+            _likedArtistsLoaded = false;
+
             _albumWithTracksCache.Clear();
             _playlistWithTracksCache.Clear();
             _lyricsCache.Clear();
+            _streamInfoCache.Clear();
+            _knownUpcomingAlbums.Clear();
+
             lock (_likedTrackIds) { _likedTrackIds.Clear(); }
+            lock (_dislikedTrackIds) { _dislikedTrackIds.Clear(); }
             lock (_likedAlbumIds) { _likedAlbumIds.Clear(); }
+            lock (_presavedAlbumIds) { _presavedAlbumIds.Clear(); }
             lock (_likedPlaylistKeys) { _likedPlaylistKeys.Clear(); }
             lock (_likedArtistIds) { _likedArtistIds.Clear(); }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
+        _trackLikesGate.Dispose();
+    }
+
+    private static void TrimCacheIfNeeded<TKey, TValue>(ConcurrentDictionary<TKey, TValue> cache) where TKey : notnull
+    {
+        if (cache.Count > MaxCacheEntries)
+        {
+            int toRemove = cache.Count - (MaxCacheEntries / 2);
+            foreach (var key in cache.Keys)
+            {
+                if (toRemove-- <= 0) break;
+                cache.TryRemove(key, out _);
+            }
         }
     }
 
@@ -187,6 +235,19 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public async Task<IReadOnlyList<string>> GetLikedTrackIdsAsync(string userId, CancellationToken cancellationToken = default)
     {
+        await _trackLikesGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await LoadLikedTrackIdsAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _trackLikesGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> LoadLikedTrackIdsAsync(string userId, CancellationToken cancellationToken)
+    {
         using var response = await SendRequestAsync(HttpMethod.Get, $"users/{userId}/likes/tracks", null, cancellationToken).ConfigureAwait(false);
         if (response == null || !response.IsSuccessStatusCode)
         {
@@ -260,12 +321,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
             _likedTrackIds.Clear();
             foreach (var id in ids)
             {
-                _likedTrackIds.Add(id);
-                string cleanId = id.Split(':')[0];
-                if (!string.Equals(cleanId, id, StringComparison.OrdinalIgnoreCase))
-                {
-                    _likedTrackIds.Add(cleanId);
-                }
+                _likedTrackIds.Add(id.Split(':')[0]);
             }
         }
         LikedTracksLoaded?.Invoke(this, EventArgs.Empty);
@@ -288,127 +344,79 @@ public sealed partial class YandexMusicService : IYandexMusicService
         string cleanId = trackId.Split(':')[0];
         lock (_likedTrackIds)
         {
-            return _likedTrackIds.Contains(trackId) || _likedTrackIds.Contains(cleanId);
+            return _likedTrackIds.Contains(cleanId);
         }
     }
 
-    public async Task<bool> LikeTrackAsync(string trackId, CancellationToken cancellationToken = default)
+    public Task<bool> LikeTrackAsync(string trackId, CancellationToken cancellationToken = default)
+        => SetTrackLikedAsync(trackId, true, cancellationToken);
+
+    public Task<bool> UnlikeTrackAsync(string trackId, CancellationToken cancellationToken = default)
+        => SetTrackLikedAsync(trackId, false, cancellationToken);
+
+    private async Task<bool> SetTrackLikedAsync(string trackId, bool isLiked, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(trackId)) return false;
 
-        string cleanId = trackId.Split(':')[0];
-        lock (_likedTrackIds)
-        {
-            _likedTrackIds.Add(trackId);
-            _likedTrackIds.Add(cleanId);
-        }
-        TrackLikeChanged?.Invoke(this, (trackId, true));
-
+        await _trackLikesGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(userId))
+            if (string.IsNullOrWhiteSpace(userId)) return false;
+
+            string action = isLiked ? "add-multiple" : "remove";
+            using var content = new FormUrlEncodedContent(new Dictionary<string, string> { ["track-ids"] = trackId });
+            using var response = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/likes/tracks/{action}", content, cancellationToken).ConfigureAwait(false);
+            if (response == null || !response.IsSuccessStatusCode) return false;
+
+            string json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("result", out var result) ||
+                result.ValueKind != JsonValueKind.Object ||
+                !result.TryGetProperty("revision", out var revision) ||
+                revision.ValueKind != JsonValueKind.Number)
             {
-                RollbackLike(trackId, cleanId);
                 return false;
             }
 
-            var formValues = new List<KeyValuePair<string, string>>
+            string cleanId = trackId.Split(':')[0];
+            lock (_likedTrackIds)
             {
-                new("track-ids", cleanId)
-            };
-            using var content = new FormUrlEncodedContent(formValues);
-            using var response = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/likes/tracks/add-multiple", content, cancellationToken).ConfigureAwait(false);
-
-            if (response != null && response.IsSuccessStatusCode)
-            {
-                return true;
+                if (isLiked)
+                {
+                    _likedTrackIds.Add(cleanId);
+                }
+                else
+                {
+                    _likedTrackIds.Remove(cleanId);
+                }
             }
 
-            RollbackLike(trackId, cleanId);
+            TrackLikeChanged?.Invoke(this, (trackId, isLiked));
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException ||
+                                   ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            System.Diagnostics.Debug.WriteLine($"[SetTrackLiked] {ex.Message}");
             return false;
         }
-        catch
+        finally
         {
-            RollbackLike(trackId, cleanId);
-            throw;
+            _trackLikesGate.Release();
         }
-    }
-
-    private void RollbackLike(string trackId, string cleanId)
-    {
-        lock (_likedTrackIds)
-        {
-            _likedTrackIds.Remove(trackId);
-            _likedTrackIds.Remove(cleanId);
-        }
-        TrackLikeChanged?.Invoke(this, (trackId, false));
-    }
-
-    public async Task<bool> UnlikeTrackAsync(string trackId, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(trackId)) return false;
-
-        string cleanId = trackId.Split(':')[0];
-        lock (_likedTrackIds)
-        {
-            _likedTrackIds.Remove(trackId);
-            _likedTrackIds.Remove(cleanId);
-        }
-        TrackLikeChanged?.Invoke(this, (trackId, false));
-
-        try
-        {
-            string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(userId))
-            {
-                RollbackUnlike(trackId, cleanId);
-                return false;
-            }
-
-            var formValues = new List<KeyValuePair<string, string>>
-            {
-                new("track-ids", cleanId)
-            };
-            using var content = new FormUrlEncodedContent(formValues);
-            using var response = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/likes/tracks/remove", content, cancellationToken).ConfigureAwait(false);
-
-            if (response != null && response.IsSuccessStatusCode)
-            {
-                return true;
-            }
-
-            RollbackUnlike(trackId, cleanId);
-            return false;
-        }
-        catch
-        {
-            RollbackUnlike(trackId, cleanId);
-            throw;
-        }
-    }
-
-    private void RollbackUnlike(string trackId, string cleanId)
-    {
-        lock (_likedTrackIds)
-        {
-            _likedTrackIds.Add(trackId);
-            _likedTrackIds.Add(cleanId);
-        }
-        TrackLikeChanged?.Invoke(this, (trackId, true));
     }
 
     public async Task EnsureLikedTracksLoadedAsync(CancellationToken cancellationToken = default)
     {
-        lock (_likedTrackIds)
-        {
-            if (_likedTrackIds.Count > 0) return;
-        }
+        if (_likedTracksLoaded) return;
 
         string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(userId))
         {
             await GetLikedTrackIdsAsync(userId, cancellationToken).ConfigureAwait(false);
+            _likedTracksLoaded = true;
         }
     }
 
@@ -494,15 +502,13 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public async Task EnsureDislikedTracksLoadedAsync(CancellationToken cancellationToken = default)
     {
-        lock (_dislikedTrackIds)
-        {
-            if (_dislikedTrackIds.Count > 0) return;
-        }
+        if (_dislikedTracksLoaded) return;
 
         string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(userId))
         {
             await GetDislikedTrackIdsAsync(userId, cancellationToken).ConfigureAwait(false);
+            _dislikedTracksLoaded = true;
         }
     }
 
@@ -511,15 +517,16 @@ public sealed partial class YandexMusicService : IYandexMusicService
         if (string.IsNullOrWhiteSpace(trackId)) return false;
 
         string cleanId = trackId.Split(':')[0];
+        bool addedOriginal, addedClean;
         lock (_dislikedTrackIds)
         {
-            _dislikedTrackIds.Add(trackId);
-            _dislikedTrackIds.Add(cleanId);
+            addedOriginal = _dislikedTrackIds.Add(trackId);
+            addedClean = _dislikedTrackIds.Add(cleanId);
         }
 
         if (IsTrackLiked(trackId))
         {
-            _ = UnlikeTrackAsync(trackId, cancellationToken);
+            try { await UnlikeTrackAsync(trackId, cancellationToken).ConfigureAwait(false); } catch { }
         }
 
         TrackDislikeChanged?.Invoke(this, (trackId, true));
@@ -529,7 +536,8 @@ public sealed partial class YandexMusicService : IYandexMusicService
             string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(userId))
             {
-                return true;
+                RollbackDislike();
+                return false;
             }
 
             var formValues = new List<KeyValuePair<string, string>>
@@ -539,12 +547,29 @@ public sealed partial class YandexMusicService : IYandexMusicService
             using var content = new FormUrlEncodedContent(formValues);
             using var response = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/dislikes/tracks/add-multiple", content, cancellationToken).ConfigureAwait(false);
 
-            return response != null && response.IsSuccessStatusCode;
+            if (response != null && response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            RollbackDislike();
+            return false;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[DislikeTrack Error] {ex.Message}");
+            RollbackDislike();
             return false;
+        }
+
+        void RollbackDislike()
+        {
+            lock (_dislikedTrackIds)
+            {
+                if (addedOriginal) _dislikedTrackIds.Remove(trackId);
+                if (addedClean) _dislikedTrackIds.Remove(cleanId);
+            }
+            TrackDislikeChanged?.Invoke(this, (trackId, false));
         }
     }
 
@@ -553,10 +578,11 @@ public sealed partial class YandexMusicService : IYandexMusicService
         if (string.IsNullOrWhiteSpace(trackId)) return false;
 
         string cleanId = trackId.Split(':')[0];
+        bool removedOriginal, removedClean;
         lock (_dislikedTrackIds)
         {
-            _dislikedTrackIds.Remove(trackId);
-            _dislikedTrackIds.Remove(cleanId);
+            removedOriginal = _dislikedTrackIds.Remove(trackId);
+            removedClean = _dislikedTrackIds.Remove(cleanId);
         }
         TrackDislikeChanged?.Invoke(this, (trackId, false));
 
@@ -565,7 +591,8 @@ public sealed partial class YandexMusicService : IYandexMusicService
             string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(userId))
             {
-                return true;
+                RollbackUndislike();
+                return false;
             }
 
             var formValues = new List<KeyValuePair<string, string>>
@@ -575,12 +602,29 @@ public sealed partial class YandexMusicService : IYandexMusicService
             using var content = new FormUrlEncodedContent(formValues);
             using var response = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/dislikes/tracks/remove", content, cancellationToken).ConfigureAwait(false);
 
-            return response != null && response.IsSuccessStatusCode;
+            if (response != null && response.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            RollbackUndislike();
+            return false;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[UndislikeTrack Error] {ex.Message}");
+            RollbackUndislike();
             return false;
+        }
+
+        void RollbackUndislike()
+        {
+            lock (_dislikedTrackIds)
+            {
+                if (removedOriginal) _dislikedTrackIds.Add(trackId);
+                if (removedClean) _dislikedTrackIds.Add(cleanId);
+            }
+            TrackDislikeChanged?.Invoke(this, (trackId, true));
         }
     }
 
@@ -850,6 +894,8 @@ public sealed partial class YandexMusicService : IYandexMusicService
                     $"users/{ownerUid}/playlists/{kind}/description",
                     descContent,
                     cancellationToken).ConfigureAwait(false);
+
+                ok &= descResponse != null && descResponse.IsSuccessStatusCode;
             }
 
             InvalidatePlaylistCache(ownerUid, kind);
@@ -879,10 +925,14 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
         try
         {
+            InvalidatePlaylistCache(ownerUid, kind);
             var pl = await GetPlaylistWithTracksAsync(ownerUid, kind, cancellationToken).ConfigureAwait(false);
             int rev = pl?.Revision ?? 1;
 
-            var diffJson = $"[{{\"op\":\"delete\",\"from\":{trackIndex},\"to\":{trackIndex + 1}}}]";
+            var diffJson = JsonSerializer.Serialize(new[]
+            {
+                new { op = "delete", from = trackIndex, to = trackIndex + 1 }
+            });
             var content = new FormUrlEncodedContent(new[]
             {
                 new KeyValuePair<string, string>("diff", diffJson),
@@ -933,20 +983,25 @@ public sealed partial class YandexMusicService : IYandexMusicService
         var trackList = tracks.ToList();
         if (trackList.Count == 0) return true;
 
+        InvalidatePlaylistCache(ownerUid, kind);
         var pl = await GetPlaylistWithTracksAsync(ownerUid, kind, cancellationToken).ConfigureAwait(false);
         int currentRevision = pl?.Revision ?? 1;
 
         bool allSuccess = true;
+        int insertOffset = 0;
         foreach (var chunk in trackList.Chunk(50))
         {
             try
             {
-                var tracksJson = string.Join(",", chunk.Select(t =>
-                    t.AlbumId != null
-                        ? $"{{\"id\":\"{t.TrackId}\",\"albumId\":\"{t.AlbumId}\"}}"
-                        : $"{{\"id\":\"{t.TrackId}\"}}"));
+                var trackItems = chunk.Select(t => t.AlbumId != null
+                    ? (object)new { id = t.TrackId, albumId = t.AlbumId }
+                    : new { id = t.TrackId }).ToArray();
 
-                var diffJson = $"[{{\"op\":\"insert\",\"at\":0,\"tracks\":[{tracksJson}]}}]";
+                var diffJson = JsonSerializer.Serialize(new[]
+                {
+                    new { op = "insert", at = insertOffset, tracks = trackItems }
+                });
+                insertOffset += chunk.Length;
 
                 var content = new FormUrlEncodedContent(new[]
                 {
@@ -1002,12 +1057,18 @@ public sealed partial class YandexMusicService : IYandexMusicService
     {
         try
         {
+            InvalidatePlaylistCache(ownerUid, kind);
             var pl = await GetPlaylistWithTracksAsync(ownerUid, kind, cancellationToken).ConfigureAwait(false);
             int rev = pl?.Revision ?? 1;
 
-            var diffJson = albumId != null
-                ? $"[{{\"op\":\"insert\",\"at\":0,\"tracks\":[{{\"id\":\"{trackId}\",\"albumId\":\"{albumId}\"}}]}}]"
-                : $"[{{\"op\":\"insert\",\"at\":0,\"tracks\":[{{\"id\":\"{trackId}\"}}]}}]";
+            object[] trackItems = albumId != null
+                ? new object[] { new { id = trackId, albumId } }
+                : new object[] { new { id = trackId } };
+
+            var diffJson = JsonSerializer.Serialize(new[]
+            {
+                new { op = "insert", at = 0, tracks = trackItems }
+            });
 
             var content = new FormUrlEncodedContent(new[]
             {
@@ -1325,8 +1386,8 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
         if (albumIds.Count > 0)
         {
-            var fullAlbums = await GetAlbumsAsync(albumIds, cancellationToken).ConfigureAwait(false);
-            var albumDict = fullAlbums.ToDictionary(a => a.Id);
+            var fullAlbums = await GetAlbumsAsync(albumIds.Distinct(), cancellationToken).ConfigureAwait(false);
+            var albumDict = fullAlbums.GroupBy(a => a.Id).ToDictionary(g => g.Key, g => g.First());
 
             foreach (var id in albumIds)
             {
@@ -1457,10 +1518,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public async Task EnsureLikedAlbumsLoadedAsync(CancellationToken cancellationToken = default)
     {
-        lock (_likedAlbumIds)
-        {
-            if (_likedAlbumIds.Count > 0) return;
-        }
+        if (_likedAlbumsLoaded) return;
 
         string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(userId)) return;
@@ -1470,6 +1528,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
             using var response = await SendRequestAsync(HttpMethod.Get, $"users/{userId}/likes/albums", null, cancellationToken).ConfigureAwait(false);
             if (response != null && response.IsSuccessStatusCode)
             {
+                _likedAlbumsLoaded = true;
                 var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
                 if (doc.RootElement.TryGetProperty("result", out var resEl) && resEl.ValueKind == JsonValueKind.Array)
@@ -1516,10 +1575,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public async Task EnsureLikedPlaylistsLoadedAsync(CancellationToken cancellationToken = default)
     {
-        lock (_likedPlaylistKeys)
-        {
-            if (_likedPlaylistKeys.Count > 0) return;
-        }
+        if (_likedPlaylistsLoaded) return;
 
         string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(userId)) return;
@@ -1529,6 +1585,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
             using var likedResponse = await SendRequestAsync(HttpMethod.Get, $"users/{userId}/likes/playlists", null, cancellationToken).ConfigureAwait(false);
             if (likedResponse != null && likedResponse.IsSuccessStatusCode)
             {
+                _likedPlaylistsLoaded = true;
                 var json = await likedResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
                 if (doc.RootElement.TryGetProperty("result", out var resEl) && resEl.ValueKind == JsonValueKind.Array)
@@ -1658,7 +1715,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
                 return true;
             }
 
-            using var fallbackResponse = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/likes/playlists/{kind}/remove", null, cancellationToken).ConfigureAwait(false);
+            using var fallbackResponse = await SendRequestAsync(HttpMethod.Post, $"users/{userId}/likes/playlists/{ownerUid}/{kind}/remove", null, cancellationToken).ConfigureAwait(false);
             if (fallbackResponse != null && fallbackResponse.IsSuccessStatusCode)
             {
                 return true;
@@ -1686,10 +1743,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
     public async Task EnsureLikedArtistsLoadedAsync(CancellationToken cancellationToken = default)
     {
-        lock (_likedArtistIds)
-        {
-            if (_likedArtistIds.Count > 0) return;
-        }
+        if (_likedArtistsLoaded) return;
 
         string? userId = await GetCurrentUserIdAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(userId)) return;
@@ -1699,6 +1753,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
             using var response = await SendRequestAsync(HttpMethod.Get, $"users/{userId}/likes/artists", null, cancellationToken).ConfigureAwait(false);
             if (response != null && response.IsSuccessStatusCode)
             {
+                _likedArtistsLoaded = true;
                 var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
                 if (doc.RootElement.TryGetProperty("result", out var resEl) && resEl.ValueKind == JsonValueKind.Array)
@@ -1939,13 +1994,16 @@ public sealed partial class YandexMusicService : IYandexMusicService
                 break;
         }
 
-        if (selectedInfo == null || string.IsNullOrWhiteSpace(selectedInfo.DownloadInfoUrl))
+        if (selectedInfo == null ||
+            string.IsNullOrWhiteSpace(selectedInfo.DownloadInfoUrl) ||
+            !Uri.TryCreate(selectedInfo.DownloadInfoUrl, UriKind.Absolute, out var dlUri) ||
+            dlUri.Scheme != Uri.UriSchemeHttps)
         {
             return (null, null);
         }
 
-        // Download the XML info
-        using var xmlResponse = await _httpClient.GetAsync(selectedInfo.DownloadInfoUrl, cancellationToken).ConfigureAwait(false);
+        // Download the XML info using an unauthenticated client so OAuth tokens never leak to CDN hosts
+        using var xmlResponse = await _externalDownloadClient.GetAsync(dlUri, cancellationToken).ConfigureAwait(false);
         if (!xmlResponse.IsSuccessStatusCode)
         {
             return (null, null);
@@ -1964,6 +2022,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
         if (!string.IsNullOrEmpty(directUrl))
         {
+            TrimCacheIfNeeded(_streamInfoCache);
             _streamInfoCache[trackId] = (directUrl, quality, DateTime.UtcNow.AddMinutes(45));
         }
 
@@ -2445,12 +2504,15 @@ public sealed partial class YandexMusicService : IYandexMusicService
                 var missingIds = playlist.Tracks
                     .Where(t => t.Track == null && !string.IsNullOrWhiteSpace(t.Id))
                     .Select(t => t.Id)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
                 if (missingIds.Count > 0)
                 {
                     var resolved = await GetTracksAsync(missingIds, cancellationToken).ConfigureAwait(false);
-                    var resolvedMap = resolved.ToDictionary(r => r.Id, StringComparer.OrdinalIgnoreCase);
+                    var resolvedMap = resolved
+                        .GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
                     foreach (var item in playlist.Tracks)
                     {
                         if (item.Track == null && resolvedMap.TryGetValue(item.Id, out var found))
@@ -2460,8 +2522,8 @@ public sealed partial class YandexMusicService : IYandexMusicService
                     }
                 }
 
+                TrimCacheIfNeeded(_playlistWithTracksCache);
                 _playlistWithTracksCache[cacheKey] = (playlist, DateTime.UtcNow);
-                _playlistWithTracksCache[$"{ownerUid}_{kind}"] = (playlist, DateTime.UtcNow);
             }
 
             return playlist;
@@ -2728,6 +2790,13 @@ public sealed partial class YandexMusicService : IYandexMusicService
         CancellationToken cancellationToken,
         string? clientHeader = null)
     {
+        byte[]? bufferedBytes = null;
+        string? contentType = content?.Headers.ContentType?.ToString();
+        if (content != null)
+        {
+            bufferedBytes = await content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         HttpRequestMessage CreateRequest()
         {
             var req = new HttpRequestMessage(method, endpoint);
@@ -2735,9 +2804,14 @@ public sealed partial class YandexMusicService : IYandexMusicService
             {
                 req.Headers.Add("X-Yandex-Music-Client", clientHeader);
             }
-            if (content != null)
+            if (bufferedBytes != null)
             {
-                req.Content = content;
+                var cloned = new ByteArrayContent(bufferedBytes);
+                if (!string.IsNullOrWhiteSpace(contentType))
+                {
+                    cloned.Headers.TryAddWithoutValidation("Content-Type", contentType);
+                }
+                req.Content = cloned;
             }
 
             if (!string.IsNullOrWhiteSpace(_token) && req.Headers.Authorization == null)
@@ -2747,7 +2821,7 @@ public sealed partial class YandexMusicService : IYandexMusicService
             return req;
         }
 
-        var request = CreateRequest();
+        using var request = CreateRequest();
 
         try
         {
@@ -2757,10 +2831,6 @@ public sealed partial class YandexMusicService : IYandexMusicService
             {
                 UnauthorizedResponseReceived?.Invoke(this, EventArgs.Empty);
             }
-            else if (response.StatusCode == HttpStatusCode.Forbidden)
-            {
-                YandexBypassProxy.Instance.ReportProxyFailure();
-            }
             else if (response.IsSuccessStatusCode)
             {
                 YandexBypassProxy.Instance.ReportDirectSuccess();
@@ -2768,9 +2838,12 @@ public sealed partial class YandexMusicService : IYandexMusicService
 
             return response;
         }
-        catch (HttpRequestException) when (!YandexBypassProxy.Instance.FallbackToProxy)
+        catch (Exception ex) when (
+            !YandexBypassProxy.Instance.FallbackToProxy &&
+            (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)))
         {
-            // Direct connection to Yandex failed (e.g. ISP block); try falling back to system proxy once
+            // Direct connection to Yandex failed or timed out (e.g. ISP block); fall back to system proxy and retry once
+            YandexBypassProxy.Instance.ReportDirectFailure();
             YandexBypassProxy.Instance.ReportDirectFailure();
             if (YandexBypassProxy.Instance.FallbackToProxy)
             {
@@ -2779,10 +2852,6 @@ public sealed partial class YandexMusicService : IYandexMusicService
                 if (retryResponse.StatusCode == HttpStatusCode.Unauthorized)
                 {
                     UnauthorizedResponseReceived?.Invoke(this, EventArgs.Empty);
-                }
-                else if (retryResponse.StatusCode == HttpStatusCode.Forbidden)
-                {
-                    YandexBypassProxy.Instance.ReportProxyFailure();
                 }
                 return retryResponse;
             }

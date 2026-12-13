@@ -216,6 +216,9 @@ public sealed partial class ShellWindow : Window
             {
                 ViewModel.IsAuthenticated = false;
                 ViewModel.CurrentUser = null;
+                App.GetService<ExploreViewModel>()?.Reset();
+                App.GetService<LikedTracksViewModel>()?.Reset();
+                App.GetService<PlaylistsViewModel>()?.Reset();
                 UpdatePlayerBarVisibility();
                 _pinnedNavManager.RefreshPinnedMenuItems();
                 NavView.SelectedItem = NavItemAccount;
@@ -271,15 +274,22 @@ public sealed partial class ShellWindow : Window
             }
             catch { }
 
-            // Dispose audio graph, OBS server, Discord RPC and game overlay asynchronously
-            // so that teardown never deadlocks or blocks the UI thread on exit
-            _ = System.Threading.Tasks.Task.Run(() =>
+            // Dispose Win32-affine GameOverlayService & CustomThemeService on UI thread
+            try { App.GetService<IGameOverlayService>()?.Dispose(); } catch { }
+            try { (App.GetService<ICustomThemeService>() as IDisposable)?.Dispose(); } catch { }
+
+            // Dispose audio graph, OBS server, and Discord RPC with bounded wait before exit
+            try
             {
-                try { App.GetService<IDiscordRpcService>()?.Dispose(); } catch { }
-                try { App.GetService<IObsOverlayService>()?.Dispose(); } catch { }
-                try { App.GetService<IGameOverlayService>()?.Dispose(); } catch { }
-                try { App.GetService<IAudioPlayerService>()?.Dispose(); } catch { }
-            });
+                var cleanupTask = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { App.GetService<IDiscordRpcService>()?.Dispose(); } catch { }
+                    try { App.GetService<IObsOverlayService>()?.Dispose(); } catch { }
+                    try { App.GetService<IAudioPlayerService>()?.Dispose(); } catch { }
+                });
+                System.Threading.Tasks.Task.WhenAny(cleanupTask, System.Threading.Tasks.Task.Delay(500)).GetAwaiter().GetResult();
+            }
+            catch { }
 
             try
             {
@@ -307,21 +317,28 @@ public sealed partial class ShellWindow : Window
 
     private async void InitializeNavigation()
     {
-        var settingsService = App.GetService<ISettingsService>();
-        ApplyTheme(settingsService.AppTheme);
-        ApplyFont(settingsService.AppFont);
-
-        await ViewModel.InitializeAsync();
-
-        if (ViewModel.IsAuthenticated)
+        try
         {
-            NavView.SelectedItem = NavItemExplore;
-            NavigateToTag("Explore");
+            var settingsService = App.GetService<ISettingsService>();
+            ApplyTheme(settingsService.AppTheme);
+            ApplyFont(settingsService.AppFont);
+
+            await ViewModel.InitializeAsync();
+
+            if (ViewModel.IsAuthenticated)
+            {
+                NavView.SelectedItem = NavItemExplore;
+                NavigateToTag("Explore");
+            }
+            else
+            {
+                NavView.SelectedItem = NavItemAccount;
+                NavigateToTag("Account");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            NavView.SelectedItem = NavItemAccount;
-            NavigateToTag("Account");
+            System.Diagnostics.Debug.WriteLine($"[ShellWindow] InitializeNavigation error: {ex.Message}");
         }
     }
 
@@ -549,7 +566,7 @@ public sealed partial class ShellWindow : Window
         {
             "Explore" => typeof(ExplorePage),
             "Search" => typeof(SearchPage),
-            "Wave" => typeof(ExplorePage),
+            "Wave" => typeof(WavePage),
             "Likes" => typeof(LikedTracksPage),
             "Playlists" => typeof(PlaylistsPage),
             "Account" or "Account:Updates" => ViewModel.IsAuthenticated ? typeof(ProfilePage) : typeof(LoginPage),
@@ -567,7 +584,7 @@ public sealed partial class ShellWindow : Window
                 {
                     "Explore" => NavItemExplore,
                     "Search" => NavItemSearch,
-                    "Wave" => NavItemExplore,
+                    "Wave" => NavItemWave,
                     "Likes" => NavItemLikes,
                     "Playlists" => NavItemPlaylists,
                     "Account" or "Profile" or "Settings" or "Account:Updates" or "Settings:Updates" => NavItemAccount,
@@ -853,7 +870,8 @@ public sealed partial class ShellWindow : Window
             if (e.DataView.Contains(StandardDataFormats.StorageItems))
             {
                 e.AcceptedOperation = DataPackageOperation.Copy;
-                e.DragUIOverride.Caption = "Установить тему в WinYandex";
+                bool isEn = App.Loc?.CurrentLanguage == "en";
+                e.DragUIOverride.Caption = isEn ? "Install theme in WinYandex" : "Установить тему в WinYandex";
                 e.DragUIOverride.IsCaptionVisible = true;
                 e.DragUIOverride.IsContentVisible = true;
             }
@@ -882,7 +900,10 @@ public sealed partial class ShellWindow : Window
                                     {
                                         var themeService = App.GetService<IThemeService>();
                                         themeService?.ApplyTheme($"custom:{imported.Id}");
-                                        ViewModel.PlayerBar.ShowToast($"Тема «{imported.Name}» установлена и применена!");
+                                        bool isEn = App.Loc?.CurrentLanguage == "en";
+                                        ViewModel.PlayerBar.ShowToast(isEn
+                                            ? $"Theme \"{imported.Name}\" installed and applied!"
+                                            : $"Тема «{imported.Name}» установлена и применена!");
                                         break;
                                     }
                                 }

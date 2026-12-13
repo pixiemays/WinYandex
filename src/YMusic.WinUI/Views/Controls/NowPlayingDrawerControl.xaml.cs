@@ -20,6 +20,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
     private bool _isProgrammaticScrolling;
     private DispatcherQueueTimer? _programmaticScrollResetTimer;
     private DispatcherQueueTimer? _smoothCenterTimer;
+    private System.ComponentModel.PropertyChangedEventHandler? _vmPropertyChangedHandler;
 
     public NowPlayingDrawerControl()
     {
@@ -44,13 +45,14 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             CoverScaleTransform.ScaleY = 0.94;
         }
 
-        ViewModel.PropertyChanged += (s, e) =>
+        _vmPropertyChangedHandler = (s, e) =>
         {
             if (e.PropertyName == nameof(PlayerBarViewModel.CurrentTrack))
             {
                 DispatcherQueue.TryEnqueue(AnimateTrackChange);
             }
         };
+        ViewModel.PropertyChanged += _vmPropertyChangedHandler;
 
         SeekSlider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(SeekSlider_PointerPressed), true);
         SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(SeekSlider_PointerReleased), true);
@@ -175,6 +177,10 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
     private void UserControl_Unloaded(object sender, RoutedEventArgs e)
     {
+        if (_vmPropertyChangedHandler != null)
+        {
+            ViewModel.PropertyChanged -= _vmPropertyChangedHandler;
+        }
         ViewModel.ActiveLyricChanged -= ViewModel_ActiveLyricChanged;
         LyricsListView.VerticalOffsetChanged -= LyricsListView_VerticalOffsetChanged;
         _programmaticScrollResetTimer?.Stop();
@@ -293,7 +299,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
     private void LyricsListView_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is LyricLine line && line.HasTimestamp && line.Timestamp >= TimeSpan.Zero)
+        if (e.ClickedItem is LyricLine line && !line.IsSectionHeader && line.HasTimestamp && line.Timestamp >= TimeSpan.Zero)
         {
             ViewModel.SeekToLyricCommand.Execute(line);
             ScrollLyricIntoCenter(line);
@@ -326,10 +332,12 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
         UpdateFullscreenIcon();
         string? hdUrl = ViewModel.HdCoverUrl;
-        if (!string.IsNullOrEmpty(hdUrl) && (CoverImageCurrent.Source == null || !string.Equals(_currentDisplayedCoverUrl, hdUrl, StringComparison.OrdinalIgnoreCase)))
+        if (!string.IsNullOrEmpty(hdUrl) &&
+            Uri.TryCreate(hdUrl, UriKind.Absolute, out var hdUri) &&
+            (CoverImageCurrent.Source == null || !string.Equals(_currentDisplayedCoverUrl, hdUrl, StringComparison.OrdinalIgnoreCase)))
         {
             _currentDisplayedCoverUrl = hdUrl;
-            var bmp = new BitmapImage(new Uri(hdUrl))
+            var bmp = new BitmapImage(hdUri)
             {
                 DecodePixelWidth = 500,
                 DecodePixelType = DecodePixelType.Logical

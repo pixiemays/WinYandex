@@ -83,13 +83,23 @@ public sealed class GameOverlayService : IGameOverlayService
         }
     }
 
+    private static string LocBadge(string key, string ruFallback, string enFallback)
+    {
+        string? val = App.Loc?.GetString(key);
+        if (!string.IsNullOrWhiteSpace(val) && !string.Equals(val, key, StringComparison.Ordinal))
+        {
+            return val;
+        }
+        return App.Loc?.CurrentLanguage == "en" ? enFallback : ruFallback;
+    }
+
     private void OnTrackChanged(object? sender, Track? track)
     {
         if (!_settingsService.GameOverlayEnabled || !_settingsService.ShowOverlayOnTrackChange) return;
 
         App.MainDispatcherQueue?.TryEnqueue(() =>
         {
-            ShowOverlay("СЕЙЧАС ИГРАЕТ");
+            ShowOverlay(LocBadge("Overlay_NowPlaying", "СЕЙЧАС ИГРАЕТ", "NOW PLAYING"));
         });
     }
 
@@ -99,15 +109,29 @@ public sealed class GameOverlayService : IGameOverlayService
         {
             if (_mainWindowHandle != IntPtr.Zero)
             {
-                if (_settingsService.GlobalHotkeysEnabled)
+                void Apply()
                 {
-                    SetWindowSubclass(_mainWindowHandle, _subclassProc, (UIntPtr)SubclassId, IntPtr.Zero);
-                    RegisterHotkeys(_mainWindowHandle);
+                    if (_disposed || _mainWindowHandle == IntPtr.Zero) return;
+                    if (_settingsService.GlobalHotkeysEnabled)
+                    {
+                        SetWindowSubclass(_mainWindowHandle, _subclassProc, (UIntPtr)SubclassId, IntPtr.Zero);
+                        RegisterHotkeys(_mainWindowHandle);
+                    }
+                    else
+                    {
+                        UnregisterHotkeys(_mainWindowHandle);
+                        RemoveWindowSubclass(_mainWindowHandle, _subclassProc, (UIntPtr)SubclassId);
+                    }
+                }
+
+                var dq = App.MainDispatcherQueue;
+                if (dq != null && !dq.HasThreadAccess)
+                {
+                    dq.TryEnqueue(Apply);
                 }
                 else
                 {
-                    UnregisterHotkeys(_mainWindowHandle);
-                    RemoveWindowSubclass(_mainWindowHandle, _subclassProc, (UIntPtr)SubclassId);
+                    Apply();
                 }
             }
         }
@@ -212,7 +236,9 @@ public sealed class GameOverlayService : IGameOverlayService
                         _audioPlayer.TogglePlayPause();
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay(_audioPlayer.IsPlaying ? "ВОСПРОИЗВЕДЕНИЕ" : "ПАУЗА");
+                            ShowOverlay(_audioPlayer.IsPlaying
+                                ? LocBadge("Overlay_Playing", "ВОСПРОИЗВЕДЕНИЕ", "PLAYING")
+                                : LocBadge("Overlay_Paused", "ПАУЗА", "PAUSED"));
                         }
                         break;
 
@@ -220,7 +246,7 @@ public sealed class GameOverlayService : IGameOverlayService
                         playerBar?.NextCommand.Execute(null);
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay("СЛЕДУЮЩИЙ ТРЕК");
+                            ShowOverlay(LocBadge("Overlay_NextTrack", "СЛЕДУЮЩИЙ ТРЕК", "NEXT TRACK"));
                         }
                         break;
 
@@ -228,7 +254,7 @@ public sealed class GameOverlayService : IGameOverlayService
                         playerBar?.PreviousCommand.Execute(null);
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay("ПРЕДЫДУЩИЙ ТРЕК");
+                            ShowOverlay(LocBadge("Overlay_PrevTrack", "ПРЕДЫДУЩИЙ ТРЕК", "PREVIOUS TRACK"));
                         }
                         break;
 
@@ -239,7 +265,9 @@ public sealed class GameOverlayService : IGameOverlayService
                             playerBar.ToggleLikeCommand.Execute(null);
                             if (_settingsService.GameOverlayEnabled)
                             {
-                                ShowOverlay(!wasLiked ? "ДОБАВЛЕНО В ИЗБРАННОЕ" : "УДАЛЕНО ИЗ ИЗБРАННОГО");
+                                ShowOverlay(!wasLiked
+                                    ? LocBadge("Overlay_Liked", "ДОБАВЛЕНО В ИЗБРАННОЕ", "ADDED TO LIKED")
+                                    : LocBadge("Overlay_Unliked", "УДАЛЕНО ИЗ ИЗБРАННОГО", "REMOVED FROM LIKED"));
                             }
                         }
                         break;
@@ -249,7 +277,7 @@ public sealed class GameOverlayService : IGameOverlayService
                         _audioPlayer.Volume = newVolUp;
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay($"ГРОМКОСТЬ {(int)Math.Round(newVolUp)}%");
+                            ShowOverlay($"{LocBadge("Overlay_Volume", "ГРОМКОСТЬ", "VOLUME")} {(int)Math.Round(newVolUp)}%");
                         }
                         break;
 
@@ -258,14 +286,14 @@ public sealed class GameOverlayService : IGameOverlayService
                         _audioPlayer.Volume = newVolDown;
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay($"ГРОМКОСТЬ {(int)Math.Round(newVolDown)}%");
+                            ShowOverlay($"{LocBadge("Overlay_Volume", "ГРОМКОСТЬ", "VOLUME")} {(int)Math.Round(newVolDown)}%");
                         }
                         break;
 
                     case HOTKEY_OVERLAY:
                         if (_settingsService.GameOverlayEnabled)
                         {
-                            ShowOverlay("СЕЙЧАС ИГРАЕТ");
+                            ShowOverlay(LocBadge("Overlay_NowPlaying", "СЕЙЧАС ИГРАЕТ", "NOW PLAYING"));
                         }
                         break;
                 }

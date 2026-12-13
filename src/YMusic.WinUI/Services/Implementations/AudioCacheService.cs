@@ -58,6 +58,7 @@ public sealed class AudioCacheService : IAudioCacheService
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _activeDownloads = new();
     private readonly SemaphoreSlim _downloadSemaphore = new(2, 2);
     private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
     private readonly System.Timers.Timer _saveDebounceTimer;
     private bool _isDirty;
     private bool _isDisposed;
@@ -96,6 +97,7 @@ public sealed class AudioCacheService : IAudioCacheService
     public AudioCacheService(ISettingsService settingsService, HttpClient? httpClient = null)
     {
         _settingsService = settingsService;
+        _ownsHttpClient = httpClient == null;
         _httpClient = httpClient ?? new HttpClient(YandexBypassProxy.CreateHandler(TimeSpan.FromSeconds(15), TimeSpan.FromMinutes(15)))
         {
             Timeout = TimeSpan.FromMinutes(2)
@@ -251,6 +253,7 @@ public sealed class AudioCacheService : IAudioCacheService
                     var loaded = JsonSerializer.Deserialize<AudioCacheMetadata>(json, JsonOptions);
                     if (loaded?.Entries != null)
                     {
+                        loaded.Entries = new Dictionary<string, AudioCacheEntry>(loaded.Entries, StringComparer.OrdinalIgnoreCase);
                         _metadata = loaded;
                     }
                 }
@@ -326,6 +329,16 @@ public sealed class AudioCacheService : IAudioCacheService
         }
     }
 
+    private bool MatchesPreferredQuality(AudioCacheEntry entry)
+    {
+        return _settingsService.PreferredQuality switch
+        {
+            AudioQualityPreference.AacPreferred => entry.Codec.Contains("aac", StringComparison.OrdinalIgnoreCase),
+            AudioQualityPreference.Mp3Preferred => entry.Codec.Contains("mp3", StringComparison.OrdinalIgnoreCase),
+            _ => true
+        };
+    }
+
     public bool TryGetCachedTrack(string trackId, out string? filePath, out StreamAudioQuality? quality, bool updateAccessTime = true)
     {
         filePath = null;
@@ -340,6 +353,11 @@ public sealed class AudioCacheService : IAudioCacheService
         {
             if (_metadata.Entries.TryGetValue(trackId, out var entry))
             {
+                if (!MatchesPreferredQuality(entry))
+                {
+                    return false;
+                }
+
                 string fullPath = Path.Combine(_cacheBaseDir, entry.RelativePath);
                 if (File.Exists(fullPath))
                 {
@@ -381,14 +399,8 @@ public sealed class AudioCacheService : IAudioCacheService
 
         lock (_lock)
         {
-            if (_metadata.Entries.TryGetValue(trackId, out var entry))
-            {
-                string fullPath = Path.Combine(_cacheBaseDir, entry.RelativePath);
-                return File.Exists(fullPath);
-            }
+            return _metadata.Entries.ContainsKey(trackId);
         }
-
-        return false;
     }
 
     public void EnqueueDownload(string trackId, string streamUrl, StreamAudioQuality? quality)
@@ -409,7 +421,7 @@ public sealed class AudioCacheService : IAudioCacheService
 
         lock (_lock)
         {
-            if (_metadata.Entries.ContainsKey(trackId))
+            if (_metadata.Entries.TryGetValue(trackId, out var existing) && MatchesPreferredQuality(existing))
             {
                 return;
             }
@@ -439,7 +451,16 @@ public sealed class AudioCacheService : IAudioCacheService
         var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (!_activeDownloads.TryAdd(trackId, cts))
         {
+            cts.Dispose();
             return null; // Already being downloaded
+        }
+
+        string baseDirAtStart;
+        string audioDirAtStart;
+        lock (_lock)
+        {
+            baseDirAtStart = _cacheBaseDir;
+            audioDirAtStart = _audioDir;
         }
 
         string sanitizedId = SanitizeFileName(trackId);
@@ -448,10 +469,10 @@ public sealed class AudioCacheService : IAudioCacheService
         string ext = codec.Contains("aac") ? ".aac" : ".mp3";
         string targetFileName = $"{sanitizedId}_{codec}_{bitrate}{ext}";
         string targetRelativePath = Path.Combine("Audio", targetFileName);
-        string targetFullPath = Path.Combine(_cacheBaseDir, targetRelativePath);
+        string targetFullPath = Path.Combine(baseDirAtStart, targetRelativePath);
 
         string tempFileName = $"temp_{sanitizedId}_{Guid.NewGuid():N}.part";
-        string tempFullPath = Path.Combine(_audioDir, tempFileName);
+        string tempFullPath = Path.Combine(audioDirAtStart, tempFileName);
 
         try
         {
@@ -461,7 +482,9 @@ public sealed class AudioCacheService : IAudioCacheService
                 // Recheck if cached while waiting for semaphore
                 lock (_lock)
                 {
-                    if (_metadata.Entries.ContainsKey(trackId) && File.Exists(targetFullPath))
+                    if (_metadata.Entries.TryGetValue(trackId, out var existingEntry) &&
+                        string.Equals(existingEntry.RelativePath, targetRelativePath, StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(targetFullPath))
                     {
                         return targetFullPath;
                     }
@@ -473,6 +496,8 @@ public sealed class AudioCacheService : IAudioCacheService
                     return null;
                 }
 
+                long? expectedContentLength = response.Content.Headers.ContentLength;
+
                 await using (var remoteStream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false))
                 await using (var fileStream = new FileStream(tempFullPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
@@ -481,18 +506,11 @@ public sealed class AudioCacheService : IAudioCacheService
                 }
 
                 var fileInfo = new FileInfo(tempFullPath);
-                if (fileInfo.Length < 1024)
+                if (fileInfo.Length < 1024 || (expectedContentLength.HasValue && expectedContentLength.Value > 0 && fileInfo.Length != expectedContentLength.Value))
                 {
                     try { File.Delete(tempFullPath); } catch { }
                     return null;
                 }
-
-                // Atomic commit
-                if (File.Exists(targetFullPath))
-                {
-                    try { File.Delete(targetFullPath); } catch { }
-                }
-                File.Move(tempFullPath, targetFullPath);
 
                 var entry = new AudioCacheEntry
                 {
@@ -507,6 +525,30 @@ public sealed class AudioCacheService : IAudioCacheService
 
                 lock (_lock)
                 {
+                    if (_isDisposed ||
+                        cts.Token.IsCancellationRequested ||
+                        !string.Equals(_cacheBaseDir, baseDirAtStart, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(tempFullPath); } catch { }
+                        return null;
+                    }
+
+                    if (_metadata.Entries.TryGetValue(trackId, out var previousEntry) &&
+                        !string.Equals(previousEntry.RelativePath, targetRelativePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string oldFullPath = Path.Combine(_cacheBaseDir, previousEntry.RelativePath);
+                        if (File.Exists(oldFullPath))
+                        {
+                            try { File.Delete(oldFullPath); } catch { }
+                        }
+                    }
+
+                    if (File.Exists(targetFullPath))
+                    {
+                        try { File.Delete(targetFullPath); } catch { }
+                    }
+                    File.Move(tempFullPath, targetFullPath);
+
                     _metadata.Entries[trackId] = entry;
                     EnforceCacheLimitLocked();
                     SaveIndexLocked();
@@ -638,20 +680,25 @@ public sealed class AudioCacheService : IAudioCacheService
         foreach (var entry in sortedEntries)
         {
             string fullPath = Path.Combine(_cacheBaseDir, entry.RelativePath);
+            bool deleted = false;
             try
             {
                 if (File.Exists(fullPath))
                 {
                     File.Delete(fullPath);
                 }
+                deleted = true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[AudioCache] Could not delete evicted file {fullPath}: {ex.Message}");
             }
 
-            evictedKeys.Add(entry.TrackId);
-            totalBytes -= entry.FileSizeBytes;
+            if (deleted)
+            {
+                evictedKeys.Add(entry.TrackId);
+                totalBytes -= entry.FileSizeBytes;
+            }
 
             if (totalBytes <= targetBytes)
             {
@@ -721,10 +768,12 @@ public sealed class AudioCacheService : IAudioCacheService
 
         foreach (var kvp in _activeDownloads)
         {
-            try { kvp.Value.Cancel(); kvp.Value.Dispose(); } catch { }
+            try { kvp.Value.Cancel(); } catch { }
         }
         _activeDownloads.Clear();
-        _downloadSemaphore.Dispose();
-        _httpClient.Dispose();
+        if (_ownsHttpClient)
+        {
+            _httpClient.Dispose();
+        }
     }
 }

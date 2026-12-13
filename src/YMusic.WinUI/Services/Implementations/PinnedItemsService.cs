@@ -18,6 +18,7 @@ public sealed class PinnedItemsService : IPinnedItemsService
 {
     private readonly string _filePath;
     private readonly object _lock = new();
+    private readonly object _saveFileLock = new();
     private readonly List<PinnedItemRecord> _records = new();
 
     public event EventHandler<string>? PinStateChanged;
@@ -66,17 +67,47 @@ public sealed class PinnedItemsService : IPinnedItemsService
 
         _ = System.Threading.Tasks.Task.Run(() =>
         {
-            try
+            lock (_saveFileLock)
             {
-                var data = new PinnedItemsData { Items = snapshot };
-                string json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_filePath, json);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[PinnedItemsService] Error saving pinned items: {ex.Message}");
+                try
+                {
+                    var data = new PinnedItemsData { Items = snapshot };
+                    string json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+                    string tmpPath = _filePath + ".tmp";
+                    File.WriteAllText(tmpPath, json);
+                    File.Move(tmpPath, _filePath, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[PinnedItemsService] Error saving pinned items: {ex.Message}");
+                }
             }
         });
+    }
+
+    public void UpdatePinnedMetadata(string key, string? title, string? coverUrl)
+    {
+        bool changed = false;
+        lock (_lock)
+        {
+            var existing = _records.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
+            if (existing == null) return;
+
+            if (!string.IsNullOrWhiteSpace(title) && !string.Equals(existing.Title, title, StringComparison.Ordinal))
+            {
+                existing.Title = title;
+                changed = true;
+            }
+            if (!string.IsNullOrWhiteSpace(coverUrl) && !string.Equals(existing.CoverUrl, coverUrl, StringComparison.Ordinal))
+            {
+                existing.CoverUrl = coverUrl;
+                changed = true;
+            }
+            if (changed)
+            {
+                Save();
+            }
+        }
     }
 
     public static string MakePlaylistKey(long uid, int kind) => $"playlist:{uid}:{kind}";

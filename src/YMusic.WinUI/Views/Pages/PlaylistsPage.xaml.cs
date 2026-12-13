@@ -600,7 +600,7 @@ public sealed partial class PlaylistsPage : Page
 
     private async void TrackTitle_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.IsDetailOpen && ViewModel.SelectedCategoryIndex == 1)
+        if (ViewModel.IsDetailOpen && ViewModel.SelectedAlbum != null)
         {
             // Already inside album detail: play track
             if (sender is FrameworkElement elem && elem.Tag is Track trk)

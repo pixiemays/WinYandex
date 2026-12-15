@@ -98,7 +98,7 @@ public sealed partial class ShellViewModel : BaseViewModel
     public string NavWaveText => IsRussian ? "Моя волна" : "My Wave";
     public string NavLikesText => IsRussian ? "Любимые треки" : "Liked Tracks";
     public string NavPlaylistsText => IsRussian ? "Плейлисты и альбомы" : "Playlists & Albums";
-    public string SearchPlaceholderText => IsRussian ? "Поиск треков, артистов, альбомов..." : "Search tracks, artists, albums...";
+    public string SearchPlaceholderText => IsRussian ? "Поиск музыки" : "Search music";
 
     public bool ShowWaveInNav => _settingsService.ShowWaveInNav;
     public bool ShowLikesInNav => _settingsService.ShowLikesInNav;

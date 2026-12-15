@@ -807,12 +807,9 @@ public sealed partial class WaveViewModel : BaseViewModel
             return;
         }
 
-        var track = _audioPlayer.CurrentTrack;
-        NotifyTrackDisliked(track);
-
-        _ = _musicService.DislikeTrackAsync(track.Id);
-
-        await _audioPlayer.NextAsync().ConfigureAwait(false);
+        var player = App.GetService<PlayerBarViewModel>();
+        if (ReferenceEquals(player.CurrentTrack, _audioPlayer.CurrentTrack) && player.DislikeAndSkipCommand.CanExecute(null))
+            await player.DislikeAndSkipCommand.ExecuteAsync(null);
     }
 
     private void OnAudioPlayerTrackEnded(object? sender, (Track Track, double PlayedSeconds, bool WasSkipped) e)

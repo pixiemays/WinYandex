@@ -152,7 +152,15 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
     public string ShuffleTooltip => Loc?.CurrentLanguage == "en" ? "Shuffle" : "Перемешать";
     public string PreviousTooltip => Loc?.CurrentLanguage == "en" ? "Previous" : "Предыдущий трек";
-    public string PlayPauseTooltip => Loc?.CurrentLanguage == "en" ? "Play / Pause" : "Воспроизведение / Пауза";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayPauseTooltip))]
+    [NotifyPropertyChangedFor(nameof(PlayIconVisibility))]
+    private bool _isTrackLoading;
+
+    public Visibility PlayIconVisibility => IsTrackLoading ? Visibility.Collapsed : Visibility.Visible;
+    public string PlayPauseTooltip => IsTrackLoading
+        ? (Loc?.CurrentLanguage == "en" ? "Loading… Click to pause" : "Загрузка… Нажмите для паузы")
+        : Loc?.CurrentLanguage == "en" ? "Play / Pause" : "Воспроизведение / Пауза";
     public string NextTooltip => Loc?.CurrentLanguage == "en" ? "Next" : "Следующий трек";
     public string RepeatTooltip => Loc?.CurrentLanguage == "en" ? "Repeat" : "Повтор";
     public string LyricsDrawerTooltip => Loc?.CurrentLanguage == "en" ? "Lyrics & Now Playing (Esc to close)" : "Текст песни и плеер (Esc для закрытия)";
@@ -336,6 +344,36 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
     [NotifyPropertyChangedFor(nameof(ToastVisibility))]
     private bool _isToastOpen;
 
+    [ObservableProperty]
+    private bool _hasConnectionError;
+    public string ConnectionText => Loc?.CurrentLanguage == "en" ? "Yandex Music unavailable" : "Яндекс Музыка недоступна";
+    public string UndoText => Loc?.CurrentLanguage == "en" ? "Undo" : "Отменить";
+
+    private Track? _undoTrack;
+    private bool _restoreLike;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UndoVisibility))]
+    private bool _canUndoDislike;
+    public Visibility UndoVisibility => CanUndoDislike ? Visibility.Visible : Visibility.Collapsed;
+
+    [RelayCommand]
+    private async Task UndoDislikeAsync()
+    {
+        var track = _undoTrack;
+        if (track == null || !CanUndoDislike) return;
+        bool restore = _restoreLike;
+        CanUndoDislike = false;
+        int version = _toastVersion;
+        bool en = Loc?.CurrentLanguage == "en";
+        bool removed = !_musicService.IsTrackDisliked(track.Id) || await _musicService.UndislikeTrackAsync(track.Id);
+        bool restored = removed && (!restore || _musicService.IsTrackLiked(track.Id) ||
+            await _musicService.LikeTrackAsync(track.LibraryTrackId));
+        if (version != _toastVersion) return;
+        ShowToast(!removed ? (en ? "Couldn't undo dislike" : "Не удалось отменить дизлайк")
+            : restored ? (en ? "Dislike removed" : "Дизлайк отменён")
+            : (en ? "Couldn't restore favorite" : "Не удалось вернуть трек в избранное"));
+    }
+
     public Visibility ToastVisibility => IsToastOpen ? Visibility.Visible : Visibility.Collapsed;
 
     public bool ShowLyricsButton => _settingsService.ShowLyricsButton;
@@ -464,6 +502,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         _durationSeconds = _duration.TotalSeconds;
         _position = _audioPlayer.Position;
         _positionSeconds = _position.TotalSeconds;
+        _isTrackLoading = _audioPlayer.IsTrackLoading;
         _isPlaying = _audioPlayer.IsPlaying;
         if (_currentTrack != null)
         {
@@ -477,12 +516,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                 RunOnUi(() =>
                 {
                     SelectedQualityPreference = _settingsService.PreferredQuality;
-                    QualityBadge = SelectedQualityPreference switch
-                    {
-                        AudioQualityPreference.AacPreferred => "AAC",
-                        AudioQualityPreference.Mp3Preferred => "320k",
-                        _ => "HQ"
-                    };
+                    RefreshAudioDetails();
                 });
             }
             else if (prop == nameof(ISettingsService.ShowLyricsButton))
@@ -518,6 +552,9 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
         _audioPlayer.CurrentTrackChanged += OnCurrentTrackChanged;
         _audioPlayer.CurrentQualityChanged += OnCurrentQualityChanged;
+        _audioPlayer.AudioDiagnosticsChanged += (_, _) => RunOnUi(RefreshAudioDetails);
+        RefreshAudioDetails();
+        _audioPlayer.TrackLoadingChanged += (_, _) => RunOnUi(() => IsTrackLoading = _audioPlayer.IsTrackLoading);
         _audioPlayer.IsPlayingChanged += OnIsPlayingChanged;
         _audioPlayer.PositionChanged += OnPositionChanged;
         _audioPlayer.DurationChanged += OnDurationChanged;
@@ -542,6 +579,8 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                 ShowToast(reason);
             });
         };
+        HasConnectionError = _musicService.HasConnectionError;
+        _musicService.ConnectionChanged += (_, _) => RunOnUi(() => HasConnectionError = _musicService.HasConnectionError);
         _musicService.RegionRestrictionDetected += (s, e) =>
         {
             if (DateTime.UtcNow - _lastRegionWarningTime < TimeSpan.FromSeconds(15)) return;
@@ -620,16 +659,23 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
     private void OnCurrentQualityChanged(object? sender, StreamAudioQuality? quality)
     {
-        RunOnUi(() =>
-        {
-            CurrentQuality = quality;
-            if (quality != null)
-            {
-                QualityBadge = quality.BadgeText;
-                string cacheStatus = quality.IsCached ? " • Local Disk Cache (0 ms)" : string.Empty;
-                QualityTooltip = $"Preferred: {GetPreferenceDisplayName(SelectedQualityPreference)} • Active: {quality.DisplayText}{cacheStatus}";
-            }
-        });
+        RunOnUi(RefreshAudioDetails);
+    }
+
+    private void RefreshAudioDetails()
+    {
+        bool en = Loc?.CurrentLanguage == "en";
+        var quality = _audioPlayer.CurrentQuality;
+        CurrentQuality = quality;
+        QualityBadge = quality?.BadgeText ?? "—";
+        string preferred = GetPreferenceDisplayName(SelectedQualityPreference);
+        string actual = quality == null ? "—" : quality.IsReplacement
+            ? (quality.IsLocalFile ? (en ? "Local replacement" : "Локальная замена") : (en ? "Web replacement" : "Замена из сети"))
+            : (quality.IsCached ? (en ? "Disk cache" : "Кэш на диске") : (en ? "Yandex Music" : "Яндекс Музыка"));
+        if (!string.IsNullOrWhiteSpace(quality?.Codec)) actual += $" · {quality.Codec.ToUpperInvariant()}";
+        if (quality?.BitrateInKbps > 0) actual += $" · {quality.BitrateInKbps} " + (en ? "kbps" : "кбит/с");
+        QualityTooltip = (en ? $"Preferred: {preferred}\nSource: {actual}" : $"Выбрано: {preferred}\nИсточник: {actual}") +
+            "\n" + _audioPlayer.GetAudioDiagnostics(en);
     }
 
     private static string GetPreferenceDisplayName(AudioQualityPreference pref) => pref switch
@@ -660,6 +706,8 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
             IsCurrentTrackDisliked = track != null && _musicService.IsTrackDisliked(track.Id);
             if (track == null)
             {
+                CanUndoDislike = false;
+                _undoTrack = null;
                 IsNowPlayingDrawerOpen = false;
                 IsPlaying = false;
             }
@@ -989,18 +1037,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         {
             SelectedQualityPreference = preference;
             _settingsService.PreferredQuality = preference;
-            QualityBadge = preference switch
-            {
-                AudioQualityPreference.AacPreferred => "AAC",
-                AudioQualityPreference.Mp3Preferred => "320k",
-                _ => "HQ"
-            };
-            QualityTooltip = preference switch
-            {
-                AudioQualityPreference.AacPreferred => "Stream Quality: AAC Preferred (High Quality)",
-                AudioQualityPreference.Mp3Preferred => "Stream Quality: MP3 Preferred (320 kbps)",
-                _ => "Stream Quality: Best Available Bitrate"
-            };
+            RefreshAudioDetails();
         }
         return Task.CompletedTask;
     }
@@ -1050,6 +1087,9 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
     protected override void OnLanguageChanged()
     {
         base.OnLanguageChanged();
+        RefreshAudioDetails();
+        OnPropertyChanged(nameof(ConnectionText));
+        OnPropertyChanged(nameof(UndoText));
         OnPropertyChanged(nameof(TrackTitle));
         OnPropertyChanged(nameof(ArtistNames));
         OnPropertyChanged(nameof(LikeTooltip));
@@ -1172,7 +1212,11 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
             bool ok = await _musicService.UndislikeTrackAsync(trackId).ConfigureAwait(false);
             if (!ok)
             {
-                RunOnUi(() => IsCurrentTrackDisliked = true);
+                RunOnUi(() =>
+                {
+                    if (Track.IsSameTrackId(CurrentTrack?.Id, trackId))
+                        IsCurrentTrackDisliked = true;
+                });
             }
             else
             {
@@ -1411,7 +1455,11 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
             bool ok = await _musicService.UndislikeTrackAsync(track.Id).ConfigureAwait(false);
             if (!ok)
             {
-                RunOnUi(() => IsCurrentTrackDisliked = true);
+                RunOnUi(() =>
+                {
+                    if (Track.IsSameTrackId(CurrentTrack?.Id, track.Id))
+                        IsCurrentTrackDisliked = true;
+                });
             }
             else
             {
@@ -1423,14 +1471,23 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         try
         {
             var waveVm = App.GetService<WaveViewModel>();
-            waveVm.NotifyTrackDisliked(track);
-
+            bool wasLiked = _musicService.IsTrackLiked(track.Id);
             IsCurrentTrackDisliked = true;
             IsCurrentTrackLiked = false;
-            await _musicService.DislikeTrackAsync(track.Id).ConfigureAwait(false);
-
-            ShowToast(GetLocString("TrackToast_Disliked", isEn ? "Track disliked & skipped" : "Не нравится (трек скрыт и пропущен)"));
-
+            if (!await _musicService.DislikeTrackAsync(track.Id))
+            {
+                if (Track.IsSameTrackId(CurrentTrack?.Id, track.Id))
+                {
+                    IsCurrentTrackDisliked = _musicService.IsTrackDisliked(track.Id);
+                    IsCurrentTrackLiked = _musicService.IsTrackLiked(track.Id);
+                }
+                ShowToast(isEn ? "Couldn't dislike track" : "Не удалось поставить дизлайк");
+                return;
+            }
+            if (_audioPlayer.CurrentTrack == null) return;
+            ShowToast(isEn ? "Track disliked" : "Поставлен дизлайк", track, wasLiked);
+            if (!ReferenceEquals(_audioPlayer.CurrentTrack, track)) return;
+            waveVm.NotifyTrackDisliked(track);
             await _audioPlayer.NextAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -1699,16 +1756,22 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
 
     private int _toastVersion;
 
-    public void ShowToast(string message)
+    public void ShowToast(string message) => ShowToast(message, null, false);
+
+    private void ShowToast(string message, Track? undoTrack, bool restoreLike)
     {
         int version = System.Threading.Interlocked.Increment(ref _toastVersion);
         RunOnUi(() =>
         {
+            if (version != _toastVersion) return;
+            _undoTrack = undoTrack;
+            _restoreLike = restoreLike;
+            CanUndoDislike = undoTrack != null;
             ToastMessage = message;
             IsToastOpen = true;
         });
 
-        _ = Task.Delay(3000).ContinueWith(_ =>
+        _ = Task.Delay(undoTrack == null ? 3000 : 6500).ContinueWith(_ =>
         {
             if (System.Threading.Volatile.Read(ref _toastVersion) == version)
             {
@@ -1716,6 +1779,8 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                 {
                     if (System.Threading.Volatile.Read(ref _toastVersion) == version)
                     {
+                        CanUndoDislike = false;
+                        _undoTrack = null;
                         IsToastOpen = false;
                     }
                 });

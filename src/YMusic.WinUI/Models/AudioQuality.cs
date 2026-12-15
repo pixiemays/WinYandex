@@ -13,6 +13,8 @@ public sealed class StreamAudioQuality
 {
     public string Codec { get; set; } = string.Empty;
     public int BitrateInKbps { get; set; }
+    public bool IsReplacement { get; set; }
+    public bool IsLocalFile { get; set; }
     public bool IsCached { get; set; }
 
     public string DisplayText => string.IsNullOrWhiteSpace(Codec)
@@ -23,7 +25,8 @@ public sealed class StreamAudioQuality
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(Codec)) return "HQ";
+            if (IsReplacement) return IsLocalFile ? "FILE" : "WEB";
+            if (string.IsNullOrWhiteSpace(Codec)) return "—";
             if (Codec.Equals("aac", StringComparison.OrdinalIgnoreCase)) return "AAC";
             if (BitrateInKbps >= 320) return "320k";
             return $"{BitrateInKbps}k";

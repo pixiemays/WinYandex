@@ -643,10 +643,14 @@
                                     CornerRadius="25"
                                     Style="{ThemeResource AccentButtonStyle}"
                                     helpers:CursorHelper.UseHandCursor="True"
+                                    AutomationProperties.Name="{x:Bind ViewModel.PlayPauseTooltip, Mode=OneWay}"
                                     ToolTipService.ToolTip="{x:Bind ViewModel.PlayPauseTooltip, Mode=OneWay}">
-                                <FontIcon Glyph="{x:Bind ViewModel.PlayPauseGlyph, Mode=OneWay}"
-                                          FontSize="20"
-                                          Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                <Grid>
+                                    <FontIcon Visibility="{x:Bind ViewModel.PlayIconVisibility, Mode=OneWay}" Glyph="{x:Bind ViewModel.PlayPauseGlyph, Mode=OneWay}"
+                                              FontSize="20"
+                                              Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                    <ProgressRing Width="20" Height="20" IsActive="{x:Bind ViewModel.IsTrackLoading, Mode=OneWay}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                </Grid>
                             </Button>
 
                             <!-- Next -->

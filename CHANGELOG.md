@@ -3,6 +3,19 @@
 All notable changes to the WinYandex project are documented in this file.
 
 ---
+## [0.9.99] — 2026-12-15
+
+### Playback
+* Manual skips fade out the previous track immediately. Pause and sign-out cancel pending playback.
+* Fixed queue progression after interrupted crossfades, seeking during quality changes, and late album radio responses.
+* Added gradual loudness adjustments, an equalizer limiter, and automatic audio output recovery attempts.
+* Track replacements take priority over cached originals. Hover over the quality badge for stream details, buffering events and the last audio error.
+
+### Interface
+* Search shows primary results sooner and offers a retry button on connection failure.
+* Added loading indicators, cover transitions, and an Undo action for dislikes in the player and My Wave.
+
+---
 ## [0.9.98] — 2026-12-13
 
 ### Lyrics & Genius

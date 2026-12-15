@@ -1892,12 +1892,14 @@ public sealed partial class YandexMusicService : IYandexMusicService, IDisposabl
             return (null, null);
         }
 
-        if (_streamInfoCache.TryGetValue(trackId, out var cached) && cached.Expiry > DateTime.UtcNow)
+        var preference = PreferredQuality;
+        string cacheKey = $"{preference}:{trackId}";
+        if (_streamInfoCache.TryGetValue(cacheKey, out var cached) && cached.Expiry > DateTime.UtcNow)
         {
             return (cached.Url, cached.Quality);
         }
 
-        string query = StreamFileInfo.CreateQuery(trackId, PreferredQuality, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        string query = StreamFileInfo.CreateQuery(trackId, preference, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         foreach (string endpoint in new[] { "resources/v2/file-info", "get-file-info" })
         {
             using var response = await SendRequestAsync(HttpMethod.Get, $"{endpoint}?{query}", null,
@@ -1922,7 +1924,7 @@ public sealed partial class YandexMusicService : IYandexMusicService, IDisposabl
                 var stream = StreamFileInfo.Parse(fileJson);
                 if (stream.Url != null && stream.Quality != null)
                 {
-                    _streamInfoCache[trackId] = (stream.Url, stream.Quality, DateTime.UtcNow.AddMinutes(45));
+                    _streamInfoCache[cacheKey] = (stream.Url, stream.Quality, DateTime.UtcNow.AddMinutes(45));
                     return stream;
                 }
             }
@@ -1965,7 +1967,7 @@ public sealed partial class YandexMusicService : IYandexMusicService, IDisposabl
 
         DownloadInfo? selectedInfo = null;
 
-        switch (PreferredQuality)
+        switch (preference)
         {
             case AudioQualityPreference.AacPreferred:
                 selectedInfo = candidates
@@ -2023,7 +2025,7 @@ public sealed partial class YandexMusicService : IYandexMusicService, IDisposabl
         if (!string.IsNullOrEmpty(directUrl))
         {
             TrimCacheIfNeeded(_streamInfoCache);
-            _streamInfoCache[trackId] = (directUrl, quality, DateTime.UtcNow.AddMinutes(45));
+            _streamInfoCache[cacheKey] = (directUrl, quality, DateTime.UtcNow.AddMinutes(45));
         }
 
         return (directUrl, quality);
@@ -2783,7 +2785,39 @@ public sealed partial class YandexMusicService : IYandexMusicService, IDisposabl
         }
     }
 
+    private int _connectionFailed;
+    public bool HasConnectionError => System.Threading.Volatile.Read(ref _connectionFailed) != 0;
+    public event EventHandler? ConnectionChanged;
+
+    private void ReportConnection(bool failed)
+    {
+        int value = failed ? 1 : 0;
+        if (System.Threading.Interlocked.Exchange(ref _connectionFailed, value) != value)
+            ConnectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     private async Task<HttpResponseMessage?> SendRequestAsync(
+        HttpMethod method,
+        string endpoint,
+        HttpContent? content,
+        CancellationToken cancellationToken,
+        string? clientHeader = null)
+    {
+        try
+        {
+            var response = await SendCoreAsync(method, endpoint, content, cancellationToken, clientHeader).ConfigureAwait(false);
+            ReportConnection(response == null || (int)response.StatusCode >= 500);
+            return response;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+            (ex is HttpRequestException || ex is OperationCanceledException))
+        {
+            ReportConnection(true);
+            throw;
+        }
+    }
+
+    private async Task<HttpResponseMessage?> SendCoreAsync(
         HttpMethod method,
         string endpoint,
         HttpContent? content,

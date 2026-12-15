@@ -10,6 +10,8 @@ public interface IYandexMusicService
     void SetOAuthToken(string token);
 
     event EventHandler? UnauthorizedResponseReceived;
+    event EventHandler? ConnectionChanged;
+    bool HasConnectionError { get; }
     event EventHandler? RegionRestrictionDetected;
 
     Task<UserProfile?> GetAccountStatusAsync(CancellationToken cancellationToken = default);

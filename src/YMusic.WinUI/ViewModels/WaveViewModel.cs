@@ -16,9 +16,10 @@ public sealed partial class WaveViewModel : BaseViewModel
 
     private string? _currentBatchId;
     private string? _currentRadioSessionId;
-    private bool _isWaveActive;
+    private volatile bool _isWaveActive;
     private int _isReplenishing;
-    private int _waveSessionGeneration;
+    private CancellationTokenSource _waveSession = new();
+    private volatile bool _startingWave;
     private string? _lastFeedbackSentTrackId;
     private readonly object _historyLock = new();
     private readonly Queue<string> _recentTrackIdOrder = new();
@@ -148,12 +149,46 @@ public sealed partial class WaveViewModel : BaseViewModel
         };
     }
 
-    public void DeactivateWave()
+    // A fresh token is also the station's identity. Compare it under the same lock
+    // that commits a batch, even when a transport ignores cancellation.
+    private CancellationToken ResetWaveSession(bool starting)
     {
-        _isWaveActive = false;
-        Interlocked.Increment(ref _waveSessionGeneration);
+        CancellationTokenSource previous;
+        CancellationToken session;
+        lock (_historyLock)
+        {
+            previous = _waveSession;
+            _waveSession = new CancellationTokenSource();
+            session = _waveSession.Token;
+            _startingWave = starting;
+            _isWaveActive = false;
+            _isReplenishing = 0;
+            _currentRadioSessionId = _currentBatchId = _lastFeedbackSentTrackId = null;
+            _sessionQueueRotorIds.Clear();
+            _trackBatchIds.Clear();
+        }
+        previous.Cancel();
+        previous.Dispose();
+        return session;
+    }
+
+    private void RunForSession(CancellationToken session, Action action)
+    {
         RunOnUi(() =>
         {
+            lock (_historyLock)
+            {
+                if (!session.IsCancellationRequested && session == _waveSession.Token) action();
+            }
+        });
+    }
+
+    public void DeactivateWave()
+    {
+        var session = ResetWaveSession(starting: false);
+        RunForSession(session, () =>
+        {
+            SetBusy(false);
             IsWaveActiveState = false;
             UpcomingTracks.Clear();
             StatusText = Loc?.CurrentLanguage == "en"
@@ -169,16 +204,12 @@ public sealed partial class WaveViewModel : BaseViewModel
         CurrentTrack = _audioPlayer.CurrentTrack;
         IsPlaying = _audioPlayer.IsPlaying;
         IsCurrentTrackLiked = CurrentTrack != null && _musicService.IsTrackLiked(CurrentTrack.Id);
+        if (_startingWave) return;
 
         if (_audioPlayer.CurrentPlaybackMode != PlaybackMode.Wave)
         {
-            _isWaveActive = false;
-            Interlocked.Increment(ref _waveSessionGeneration);
-            IsWaveActiveState = false;
-            UpcomingTracks.Clear();
-            StatusText = Loc?.CurrentLanguage == "en"
-                ? "Press Play to start your infinite personalized stream"
-                : "Нажмите Play для запуска бесконечного персонального потока";
+            DeactivateWave();
+            return;
         }
         else
         {
@@ -528,82 +559,20 @@ public sealed partial class WaveViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    public async Task StartWaveAsync(WavePreset? preset = null)
-    {
-        var targetPreset = preset ?? SelectedPreset;
-        SelectedPreset = targetPreset;
-
-        SetBusy(true);
-        ClearError();
-        StatusText = Loc?.CurrentLanguage == "en"
-            ? $"Tuning tracks for \"{targetPreset.Title}\"..."
-            : $"Подбираем треки для «{targetPreset.Title}»...";
-
-        try
-        {
-            var seeds = BuildPresetSeeds(targetPreset);
-            var stationResult = await FetchInitialWaveTracksAsync(targetPreset.StationType, targetPreset.StationTag, seeds).ConfigureAwait(false);
-
-            if (stationResult?.Sequence == null || stationResult.Sequence.Count == 0)
-            {
-                SetError("Could not retrieve tracks from station. Please try again.");
-                return;
-            }
-
-            ResetSessionState(stationResult);
-            _isWaveActive = true;
-            _audioPlayer.CurrentPlaybackMode = PlaybackMode.Wave;
-
-            var tracks = FilterWaveTracks(stationResult.Sequence, targetPreset.StationTag, allowRecentFallback: true);
-            if (tracks.Count == 0)
-            {
-                SetError("No playable tracks received in station response.");
-                return;
-            }
-
-            RegisterBatchTracks(tracks, stationResult.BatchId);
-
-            RunOnUi(() =>
-            {
-                UpcomingTracks.Clear();
-                foreach (var t in tracks.Skip(1))
-                {
-                    UpcomingTracks.Add(t);
-                }
-                IsWaveActiveState = true;
-                StatusText = Loc?.CurrentLanguage == "en"
-                    ? $"\"{targetPreset.Title}\" wave active"
-                    : $"Волна «{targetPreset.Title}» активна";
-                OnPropertyChanged(nameof(IsWavePlaying));
-                OnPropertyChanged(nameof(PlayPauseGlyph));
-            });
-
-            // Send radioStarted once before playback starts; trackStarted will be sent by OnAudioPlayerCurrentTrackChanged
-            SendWaveFeedback("radioStarted", track: null, explicitBatchId: null);
-
-            await _audioPlayer.PlayQueueAsync(tracks, 0).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            SetError($"Error starting My Wave: {ex.Message}");
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
+    public Task StartWaveAsync(WavePreset? preset = null) =>
+        StartStationAsync(preset ?? SelectedPreset, null);
 
     [RelayCommand]
-    public async Task StartWaveForTrackAsync(Track? track = null)
+    public Task StartWaveForTrackAsync(Track? track = null)
     {
         track ??= _audioPlayer.CurrentTrack;
-        if (track == null) return;
+        if (track == null) return Task.CompletedTask;
 
-        var isEn = Loc?.CurrentLanguage == "en";
-        var trackTitle = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : "Трек";
-        var trackPreset = new WavePreset
+        bool isEn = Loc?.CurrentLanguage == "en";
+        string title = !string.IsNullOrWhiteSpace(track.Title) ? track.Title : "Трек";
+        var preset = new WavePreset
         {
-            Title = isEn ? $"Wave by \"{trackTitle}\"" : $"Волна по треку «{trackTitle}»",
+            Title = isEn ? $"Wave by \"{title}\"" : $"Волна по треку «{title}»",
             Description = track.ArtistNames ?? (isEn ? "Personal stream" : "Персональный поток"),
             StationType = "track",
             StationTag = track.Id,
@@ -612,96 +581,93 @@ public sealed partial class WaveViewModel : BaseViewModel
             GradientEnd = "#DD2476"
         };
 
-        SelectedPreset = trackPreset;
+        return StartStationAsync(preset, track);
+    }
 
-        SetBusy(true);
-        ClearError();
-        StatusText = isEn
-            ? $"Tuning tracks for \"{trackTitle}\"..."
-            : $"Подбираем треки для «{trackTitle}»...";
+    private async Task StartStationAsync(WavePreset preset, Track? seed)
+    {
+        var session = ResetWaveSession(starting: true);
+        bool isEn = Loc?.CurrentLanguage == "en";
+        RunForSession(session, () =>
+        {
+            SelectedPreset = preset;
+            SetBusy(true);
+            ClearError();
+            IsWaveActiveState = false;
+            UpcomingTracks.Clear();
+            StatusText = isEn ? $"Tuning tracks for \"{preset.Title}\"..." : $"Подбираем треки для «{preset.Title}»...";
+        });
 
         try
         {
-            var stationResult = await FetchInitialWaveTracksAsync("track", track.Id, new[] { $"track:{track.Id}" }).ConfigureAwait(false);
-
-            if (stationResult?.Sequence == null || stationResult.Sequence.Count == 0)
+            var result = await FetchInitialWaveTracksAsync(preset.StationType, preset.StationTag,
+                BuildPresetSeeds(preset), session).ConfigureAwait(false);
+            if (session.IsCancellationRequested) return;
+            if (result?.Sequence == null || result.Sequence.Count == 0)
             {
-                SetError(isEn ? "Could not retrieve tracks for this wave." : "Не удалось получить треки для волны.");
+                RunForSession(session, () => SetError(isEn
+                    ? "Could not retrieve tracks for this wave." : "Не удалось получить треки для волны."));
                 return;
             }
 
-            ResetSessionState(stationResult);
-            _isWaveActive = true;
-            _audioPlayer.CurrentPlaybackMode = PlaybackMode.Wave;
-
-            var tracks = FilterWaveTracks(stationResult.Sequence, track.Id, allowRecentFallback: true);
+            var tracks = FilterWaveTracks(result.Sequence, preset.StationTag, allowRecentFallback: true);
             if (tracks.Count == 0)
             {
-                SetError(isEn ? "No playable tracks received in station response." : "В ответе станции нет доступных треков.");
+                RunForSession(session, () => SetError(isEn
+                    ? "No playable tracks received in station response." : "В ответе станции нет доступных треков."));
                 return;
             }
 
-            RegisterBatchTracks(tracks, stationResult.BatchId);
-            SendWaveFeedback("radioStarted", track: null, explicitBatchId: null);
-
-            if (_audioPlayer.CurrentTrack != null && Track.IsSameTrackId(_audioPlayer.CurrentTrack.Id, track.Id))
+            Task playback;
+            lock (_historyLock)
             {
-                // Current track is already playing; keep it playing seamlessly and replace the upcoming queue
-                var upcoming = tracks.Where(t => !Track.IsSameTrackId(t.Id, track.Id)).ToList();
-                _audioPlayer.ReplaceUpcomingQueue(upcoming);
-                RecordRecentTrack(track);
+                if (session != _waveSession.Token) return;
+                _currentRadioSessionId = result.RadioSessionId;
+                _currentBatchId = result.BatchId;
+                _isWaveActive = true;
+                _audioPlayer.CurrentPlaybackMode = PlaybackMode.Wave;
+                RegisterBatchTracks(tracks, result.BatchId);
+                SendWaveFeedback("radioStarted", track: null);
 
-                RunOnUi(() =>
+                if (seed != null && _audioPlayer.CurrentTrack is { } current && Track.IsSameTrackId(current.Id, seed.Id))
                 {
-                    UpcomingTracks.Clear();
-                    foreach (var t in upcoming)
-                    {
-                        UpcomingTracks.Add(t);
-                    }
-                    IsWaveActiveState = true;
-                    StatusText = isEn
-                        ? $"\"{trackPreset.Title}\" active"
-                        : $"«{trackPreset.Title}» активна";
-                    OnPropertyChanged(nameof(IsWavePlaying));
-                    OnPropertyChanged(nameof(PlayPauseGlyph));
-                });
-
-                if (!_audioPlayer.IsPlaying)
-                {
-                    _audioPlayer.Play();
+                    // There is no track-change event when the seed is already playing.
+                    _audioPlayer.ReplaceUpcomingQueue(tracks.Where(t => !Track.IsSameTrackId(t.Id, seed.Id)));
+                    RecordRecentTrack(current);
+                    if (!_audioPlayer.IsPlaying) _audioPlayer.Play();
+                    SendWaveFeedback("trackStarted", current, explicitBatchId: _currentBatchId);
+                    CheckReplenishWave();
+                    playback = Task.CompletedTask;
                 }
-
-                // CurrentTrackChanged will not fire for an already-playing track, so send trackStarted here
-                SendWaveFeedback("trackStarted", _audioPlayer.CurrentTrack, explicitBatchId: _currentBatchId);
-            }
-            else
-            {
-                // Different track or player was empty: start playback from the first track in sequence
-                RunOnUi(() =>
+                else
                 {
-                    UpcomingTracks.Clear();
-                    foreach (var t in tracks.Skip(1))
-                    {
-                        UpcomingTracks.Add(t);
-                    }
-                    IsWaveActiveState = true;
-                    StatusText = isEn
-                        ? $"\"{trackPreset.Title}\" active"
-                        : $"«{trackPreset.Title}» активна";
-                    OnPropertyChanged(nameof(IsWavePlaying));
-                    OnPropertyChanged(nameof(PlayPauseGlyph));
-                });
-
-                await _audioPlayer.PlayQueueAsync(tracks, 0).ConfigureAwait(false);
+                    playback = _audioPlayer.PlayQueueAsync(tracks, 0);
+                }
             }
+
+            RunForSession(session, () =>
+            {
+                SyncUpcomingTracks();
+                IsWaveActiveState = true;
+                StatusText = isEn ? $"\"{preset.Title}\" wave active" : $"Волна «{preset.Title}» активна";
+                OnPropertyChanged(nameof(IsWavePlaying));
+                OnPropertyChanged(nameof(PlayPauseGlyph));
+            });
+            await playback.ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            SetError($"Error starting track wave: {ex.Message}");
+            RunForSession(session, () => SetError(isEn
+                ? $"Error starting My Wave: {ex.Message}" : $"Ошибка запуска волны: {ex.Message}"));
         }
         finally
         {
-            SetBusy(false);
+            RunForSession(session, () =>
+            {
+                _startingWave = false;
+                SetBusy(false);
+            });
         }
     }
 
@@ -809,7 +775,19 @@ public sealed partial class WaveViewModel : BaseViewModel
             await player.DislikeAndSkipCommand.ExecuteAsync(null);
     }
 
-    private void OnQueueChanged(object? sender, EventArgs args) => RunOnUi(SyncUpcomingTracks);
+    private void OnQueueChanged(object? sender, EventArgs args)
+    {
+        lock (_historyLock)
+        {
+            if (!_isWaveActive || _audioPlayer.CurrentPlaybackMode != PlaybackMode.Wave) return;
+            // The player prunes the played prefix on each append. Discard its batch
+            // metadata as well as IDs removed by manual edits or jumps.
+            var retained = _audioPlayer.Queue.Select(t => t.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in _trackBatchIds.Keys.Where(id => !retained.Contains(id)).ToArray())
+                _trackBatchIds.Remove(id);
+        }
+        RunOnUi(SyncUpcomingTracks);
+    }
 
     private void SyncUpcomingTracks()
     {
@@ -824,6 +802,9 @@ public sealed partial class WaveViewModel : BaseViewModel
             _audioPlayer.QueueChanged -= OnQueueChanged;
             _audioPlayer.TrackEnded -= OnAudioPlayerTrackEnded;
             _audioPlayer.CurrentTrackChanged -= OnAudioPlayerCurrentTrackChanged;
+            lock (_historyLock) _isWaveActive = false;
+            _waveSession.Cancel();
+            _waveSession.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -848,9 +829,18 @@ public sealed partial class WaveViewModel : BaseViewModel
 
     private void OnAudioPlayerCurrentTrackChanged(object? sender, Track? track)
     {
+        if (track == null)
+        {
+            if (_isWaveActive || _startingWave) DeactivateWave();
+            lock (_historyLock)
+            {
+                _recentTrackIdOrder.Clear();
+                _recentTrackIds.Clear();
+            }
+        }
         if (_audioPlayer.CurrentPlaybackMode != PlaybackMode.Wave)
         {
-            if (_isWaveActive)
+            if (_isWaveActive || _startingWave)
             {
                 DeactivateWave();
             }
@@ -896,85 +886,60 @@ public sealed partial class WaveViewModel : BaseViewModel
 
     private void CheckReplenishWave()
     {
-        if (!_isWaveActive || Interlocked.CompareExchange(ref _isReplenishing, 1, 0) != 0)
+        CancellationToken session;
+        WavePreset preset;
+        lock (_historyLock)
         {
-            return;
+            // CurrentIndex addresses the unshuffled list. Use the actual play order.
+            if (!_isWaveActive || _isReplenishing != 0 || _audioPlayer.UpcomingQueue.Count > 3) return;
+            session = _waveSession.Token;
+            preset = SelectedPreset;
+            _isReplenishing = 1;
         }
 
-        int currentIndex = _audioPlayer.CurrentIndex;
-        var queueSnapshot = _audioPlayer.Queue;
-        int queueCount = queueSnapshot.Count;
-
-        // If 4 or fewer tracks remain in the queue, load the next batch
-        if (queueCount - currentIndex <= 4)
+        _ = Task.Run(async () =>
         {
-            int capturedGeneration = Volatile.Read(ref _waveSessionGeneration);
-            _ = Task.Run(async () =>
+            try
             {
-                try
+                const int maxAttempts = 2;
+                for (int attempt = 0; attempt < maxAttempts; attempt++)
                 {
-                    const int maxAttempts = 2;
-                    for (int attempt = 0; attempt < maxAttempts; attempt++)
+                    if (session.IsCancellationRequested) return;
+                    var result = await FetchNextWaveBatchAsync(preset, attempt > 0, session).ConfigureAwait(false);
+                    if (session.IsCancellationRequested) return;
+                    if (result?.Sequence == null || result.Sequence.Count == 0) continue;
+
+                    var existingIds = new HashSet<string>(_audioPlayer.Queue.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
+                    var newTracks = FilterWaveTracks(result.Sequence, preset.StationTag,
+                        allowRecentFallback: attempt == maxAttempts - 1, extraExcludedIds: existingIds);
+                    if (newTracks.Count == 0) continue;
+
+                    lock (_historyLock)
                     {
-                        if (!_isWaveActive || Volatile.Read(ref _waveSessionGeneration) != capturedGeneration)
-                        {
-                            return;
-                        }
-
-                        var result = await FetchNextWaveBatchAsync(preferLegacyFallback: attempt > 0).ConfigureAwait(false);
-                        if (!_isWaveActive || Volatile.Read(ref _waveSessionGeneration) != capturedGeneration)
-                        {
-                            return;
-                        }
-
-                        if (result?.Sequence == null || result.Sequence.Count == 0)
-                        {
-                            continue;
-                        }
-
-                        if (!string.IsNullOrEmpty(result.RadioSessionId))
-                        {
-                            _currentRadioSessionId = result.RadioSessionId;
-                        }
-                        if (!string.IsNullOrEmpty(result.BatchId))
-                        {
-                            _currentBatchId = result.BatchId;
-                        }
-
-                        var existingIds = new HashSet<string>(_audioPlayer.Queue.Select(t => t.Id), StringComparer.OrdinalIgnoreCase);
-                        var newTracks = FilterWaveTracks(
-                            result.Sequence,
-                            SelectedPreset.StationTag,
-                            allowRecentFallback: attempt == maxAttempts - 1,
-                            extraExcludedIds: existingIds);
-
-                        if (!_isWaveActive || Volatile.Read(ref _waveSessionGeneration) != capturedGeneration)
-                        {
-                            return;
-                        }
-
-                        if (newTracks.Count > 0)
-                        {
-                            RegisterBatchTracks(newTracks, result.BatchId ?? _currentBatchId);
-                            _audioPlayer.AppendToQueue(newTracks);
-                            break;
-                        }
+                        if (!_isWaveActive || session != _waveSession.Token ||
+                            _audioPlayer.CurrentPlaybackMode != PlaybackMode.Wave) return;
+                        if (!string.IsNullOrEmpty(result.RadioSessionId)) _currentRadioSessionId = result.RadioSessionId;
+                        if (!string.IsNullOrEmpty(result.BatchId)) _currentBatchId = result.BatchId;
+                        RegisterBatchTracks(newTracks, _currentBatchId);
+                        _audioPlayer.AppendToQueue(newTracks);
                     }
+                    break;
                 }
-                catch
+            }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Wave] Failed to replenish queue: {ex.Message}");
+            }
+            finally
+            {
+                lock (_historyLock)
                 {
-                    // Non-fatal, will retry on next track change
+                    if (!session.IsCancellationRequested && session == _waveSession.Token)
+                        _isReplenishing = 0;
                 }
-                finally
-                {
-                    Interlocked.Exchange(ref _isReplenishing, 0);
-                }
-            });
-        }
-        else
-        {
-            Interlocked.Exchange(ref _isReplenishing, 0);
-        }
+            }
+        });
     }
 
     private static List<string> BuildPresetSeeds(WavePreset preset)
@@ -995,64 +960,45 @@ public sealed partial class WaveViewModel : BaseViewModel
         return track.Id;
     }
 
-    private async Task<RotorStationResult?> FetchInitialWaveTracksAsync(string stationType, string stationTag, IEnumerable<string> seeds)
+    private async Task<RotorStationResult?> FetchInitialWaveTracksAsync(string stationType, string stationTag,
+        IEnumerable<string> seeds, CancellationToken session)
     {
-        var sessionResult = await _musicService.StartRotorSessionAsync(seeds).ConfigureAwait(false);
+        var sessionResult = await _musicService.StartRotorSessionAsync(seeds, session).ConfigureAwait(false);
+        session.ThrowIfCancellationRequested();
         if (sessionResult?.Sequence != null && sessionResult.Sequence.Count > 0)
-        {
             return sessionResult;
-        }
 
-        return await _musicService.GetRotorStationTracksAsync(stationType, stationTag).ConfigureAwait(false);
+        return await _musicService.GetRotorStationTracksAsync(stationType, stationTag,
+            cancellationToken: session).ConfigureAwait(false);
     }
 
-    private async Task<RotorStationResult?> FetchNextWaveBatchAsync(bool preferLegacyFallback)
+    private async Task<RotorStationResult?> FetchNextWaveBatchAsync(WavePreset preset, bool preferLegacyFallback,
+        CancellationToken session)
     {
-        if (!preferLegacyFallback && !string.IsNullOrWhiteSpace(_currentRadioSessionId))
-        {
-            List<string> queueSnapshot;
-            lock (_historyLock)
-            {
-                queueSnapshot = _sessionQueueRotorIds.ToList();
-            }
-
-            if (queueSnapshot.Count == 0 && _audioPlayer.Queue.Count > 0)
-            {
-                queueSnapshot = _audioPlayer.Queue
-                    .TakeLast(MaxSessionQueueIds)
-                    .Select(FormatRotorTrackId)
-                    .ToList();
-            }
-
-            var sessionResult = await _musicService.GetRotorSessionTracksAsync(_currentRadioSessionId, queueSnapshot).ConfigureAwait(false);
-            if (sessionResult?.Sequence != null && sessionResult.Sequence.Count > 0)
-            {
-                return sessionResult;
-            }
-        }
-
-        // Use the LAST track in the active queue as the continuation cursor, not the currently playing track
-        var lastQueueTrack = _audioPlayer.Queue.Count > 0
-            ? _audioPlayer.Queue[^1]
-            : _audioPlayer.CurrentTrack;
-        var cursorId = lastQueueTrack != null ? FormatRotorTrackId(lastQueueTrack) : null;
-
-        return await _musicService.GetRotorStationTracksAsync(
-            SelectedPreset.StationType,
-            SelectedPreset.StationTag,
-            cursorId).ConfigureAwait(false);
-    }
-
-    private void ResetSessionState(RotorStationResult result)
-    {
-        _currentRadioSessionId = result.RadioSessionId;
-        _currentBatchId = result.BatchId;
-        _lastFeedbackSentTrackId = null;
+        string? sessionId;
+        List<string> queueSnapshot;
         lock (_historyLock)
         {
-            _sessionQueueRotorIds.Clear();
-            _trackBatchIds.Clear();
+            if (!_isWaveActive || session != _waveSession.Token) return null;
+            sessionId = _currentRadioSessionId;
+            queueSnapshot = _sessionQueueRotorIds.ToList();
         }
+
+        if (!preferLegacyFallback && !string.IsNullOrWhiteSpace(sessionId))
+        {
+            if (queueSnapshot.Count == 0)
+                queueSnapshot = _audioPlayer.Queue.TakeLast(MaxSessionQueueIds).Select(FormatRotorTrackId).ToList();
+
+            var sessionResult = await _musicService.GetRotorSessionTracksAsync(sessionId, queueSnapshot, session).ConfigureAwait(false);
+            session.ThrowIfCancellationRequested();
+            if (sessionResult?.Sequence != null && sessionResult.Sequence.Count > 0)
+                return sessionResult;
+        }
+
+        var lastQueueTrack = _audioPlayer.Queue.LastOrDefault() ?? _audioPlayer.CurrentTrack;
+        var cursorId = lastQueueTrack != null ? FormatRotorTrackId(lastQueueTrack) : null;
+        return await _musicService.GetRotorStationTracksAsync(preset.StationType, preset.StationTag,
+            cursorId, cancellationToken: session).ConfigureAwait(false);
     }
 
     private void RegisterBatchTracks(IEnumerable<Track> tracks, string? batchId)
@@ -1152,27 +1098,32 @@ public sealed partial class WaveViewModel : BaseViewModel
         double? totalPlayedSeconds = null)
     {
         string? batchId = explicitBatchId;
-        if (batchId == null && track != null)
+        string? sessionId;
+        CancellationToken session;
+        lock (_historyLock)
         {
-            lock (_historyLock)
+            if (!_isWaveActive) return;
+            session = _waveSession.Token;
+            sessionId = _currentRadioSessionId;
+            if (batchId == null && track != null)
             {
                 _trackBatchIds.TryGetValue(track.Id, out batchId);
+                batchId ??= _currentBatchId;
             }
-            batchId ??= _currentBatchId;
         }
 
         string? rotorTrackId = track != null ? FormatRotorTrackId(track) : null;
         string from = $"desktop-home-rup_main-radio-{SelectedPreset.StationTag}";
 
-        if (!string.IsNullOrWhiteSpace(_currentRadioSessionId))
+        if (!string.IsNullOrWhiteSpace(sessionId))
         {
             _ = _musicService.SendRotorSessionFeedbackAsync(
-                _currentRadioSessionId,
+                sessionId,
                 eventType,
                 rotorTrackId,
                 batchId,
                 totalPlayedSeconds,
-                from);
+                from, session);
         }
         else
         {
@@ -1183,7 +1134,7 @@ public sealed partial class WaveViewModel : BaseViewModel
                 rotorTrackId,
                 batchId,
                 totalPlayedSeconds,
-                from);
+                from, session);
         }
     }
 }

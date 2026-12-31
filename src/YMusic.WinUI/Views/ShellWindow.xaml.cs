@@ -227,6 +227,8 @@ public sealed partial class ShellWindow : Window
             DispatcherQueue.TryEnqueue(() =>
             {
                 _navigation.ResetHistory();
+                if (!loginVm.IsLoggedIn) return;
+                searchVm?.SwitchAccount(loginVm.CurrentUser?.UserId);
                 ViewModel.IsAuthenticated = true;
                 ViewModel.CurrentUser = loginVm.CurrentUser;
                 UpdatePlayerBarVisibility();
@@ -240,6 +242,8 @@ public sealed partial class ShellWindow : Window
             DispatcherQueue.TryEnqueue(() =>
             {
                 _navigation.ResetHistory();
+                searchVm?.SwitchAccount(null);
+                App.GetService<WaveViewModel>().DeactivateWave();
                 ViewModel.IsAuthenticated = false;
                 ViewModel.CurrentUser = null;
                 App.GetService<ExploreViewModel>()?.Reset();
@@ -315,6 +319,7 @@ public sealed partial class ShellWindow : Window
 
             try
             {
+                searchVm?.FlushHistory();
                 App.ShutdownServices();
             }
             catch { }

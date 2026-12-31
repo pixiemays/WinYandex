@@ -3,14 +3,12 @@
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Text.Json;
+using YMusic.WinUI.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml.Controls;
 using YMusic.WinUI.Models;
 using YMusic.WinUI.Services.Interfaces;
-using YMusic.WinUI.Views.Controls;
 
 namespace YMusic.WinUI.ViewModels;
 
@@ -24,6 +22,13 @@ public sealed partial class SearchViewModel : BaseViewModel
     private DispatcherQueueTimer? _debounceTimer;
     private DispatcherQueueTimer? _commitHistoryTimer;
     private CancellationTokenSource? _searchCts;
+    private readonly SearchHistoryStore _history = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YMusic"));
+    private long _historyUser;
+    private sealed record PresaveCache(PresavesResult Result, long ExpiresAt);
+    private readonly object _presaveLock = new();
+    private PresaveCache? _presaves;
+    private int _presaveVersion;
 
     private int _tracksCurrentPage;
     private bool _hasMoreTracks;
@@ -214,7 +219,7 @@ public sealed partial class SearchViewModel : BaseViewModel
         _trackCoordinator.Register(Tracks);
         _trackCoordinator.Register(TopTracks);
 
-        LoadRecentQueries();
+        _musicService.AlbumLikeChanged += (_, _) => InvalidatePresaves();
         UpdateSuggestionChips();
 
         var dispatcher = App.MainDispatcherQueue;
@@ -324,7 +329,7 @@ public sealed partial class SearchViewModel : BaseViewModel
 
         _searchCts?.Cancel();
         _searchCts?.Dispose();
-        var cts = new CancellationTokenSource();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_musicService.SessionToken);
         _searchCts = cts;
         var token = cts.Token;
 
@@ -343,6 +348,10 @@ public sealed partial class SearchViewModel : BaseViewModel
                 ReportSearchFailure(token);
                 return;
             }
+
+            // The preview and upcoming releases need the same artist data.
+            var bestArtist = result.Best?.Type == "artist" ? result.Best.Artist : null;
+            var bestBrief = bestArtist == null ? null : _musicService.GetArtistBriefInfoAsync(bestArtist.Id, token);
 
             RunOnUi(() =>
             {
@@ -448,7 +457,7 @@ public sealed partial class SearchViewModel : BaseViewModel
 
                         UpdateVisiblePreviewCovers(_lastMaxIcons);
 
-                        _ = LoadArtistBriefPreviewCoversAsync(artistId, token);
+                        if (bestBrief != null) _ = LoadArtistBriefPreviewCoversAsync(artistId, bestBrief, token);
                     }
                 }
 
@@ -501,7 +510,7 @@ public sealed partial class SearchViewModel : BaseViewModel
             // 2. Check user's presaved albums
             try
             {
-                var presaves = await _musicService.GetPresavesAsync(token).ConfigureAwait(false);
+                var presaves = await GetSearchPresavesAsync(token).ConfigureAwait(false);
                 if (presaves?.UpcomingAlbums != null)
                 {
                     foreach (var alb in presaves.UpcomingAlbums)
@@ -531,7 +540,12 @@ public sealed partial class SearchViewModel : BaseViewModel
             {
                 var briefTasks = candidateArtists.Select(async artist =>
                 {
-                    try { return await _musicService.GetArtistBriefInfoAsync(artist.Id, token).ConfigureAwait(false); }
+                    try
+                    {
+                        var request = bestBrief != null && artist.Id == bestArtist?.Id
+                            ? bestBrief : _musicService.GetArtistBriefInfoAsync(artist.Id, token);
+                        return await request.ConfigureAwait(false);
+                    }
                     catch { return null; }
                 }).ToList();
                 var briefs = await Task.WhenAll(briefTasks).ConfigureAwait(false);
@@ -786,11 +800,11 @@ public sealed partial class SearchViewModel : BaseViewModel
         HasBestResultPreviewCovers = VisiblePreviewCovers.Count > 0;
     }
 
-    private async Task LoadArtistBriefPreviewCoversAsync(long artistId, CancellationToken cancellationToken)
+    private async Task LoadArtistBriefPreviewCoversAsync(long artistId, Task<ArtistBriefInfoResult?> request, CancellationToken cancellationToken)
     {
         try
         {
-            var brief = await _musicService.GetArtistBriefInfoAsync(artistId, cancellationToken).ConfigureAwait(false);
+            var brief = await request.ConfigureAwait(false);
             if (brief == null || cancellationToken.IsCancellationRequested) return;
 
             RunOnUi(() =>
@@ -851,8 +865,10 @@ public sealed partial class SearchViewModel : BaseViewModel
         q = q.Trim();
         if (q.Length < 2) return;
 
+        var session = _musicService.SessionToken;
         RunOnUi(() =>
         {
+            if (_historyUser <= 0 || session != _musicService.SessionToken) return;
             // If the latest query was an incomplete prefix of the new one (e.g. "que" before "queen"), replace it
             if (RecentQueries.Count > 0 && q.StartsWith(RecentQueries[0], StringComparison.OrdinalIgnoreCase))
             {
@@ -884,8 +900,10 @@ public sealed partial class SearchViewModel : BaseViewModel
         if (string.IsNullOrWhiteSpace(q)) return;
         q = q.Trim();
 
+        var session = _musicService.SessionToken;
         RunOnUi(() =>
         {
+            if (_historyUser <= 0 || session != _musicService.SessionToken) return;
             for (int i = RecentQueries.Count - 1; i >= 0; i--)
             {
                 if (string.Equals(RecentQueries[i], q, StringComparison.OrdinalIgnoreCase))
@@ -902,61 +920,62 @@ public sealed partial class SearchViewModel : BaseViewModel
     [RelayCommand]
     public void ClearRecentQueries()
     {
+        var session = _musicService.SessionToken;
         RunOnUi(() =>
         {
+            if (_historyUser <= 0 || session != _musicService.SessionToken) return;
             RecentQueries.Clear();
             HasRecentQueries = false;
             SaveRecentQueries();
         });
     }
 
-    private void LoadRecentQueries()
+    public void SwitchAccount(string? userId)
     {
-        try
+        _debounceTimer?.Stop();
+        _commitHistoryTimer?.Stop();
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = null;
+        InvalidatePresaves();
+        Query = string.Empty;
+        IsSearching = HasSearched = SearchFailed = IsLoadingMoreTracks = false;
+        ResetResults();
+        RecentQueries.Clear();
+        _historyUser = long.TryParse(userId, out long id) && id > 0 ? id : 0;
+        foreach (var query in _history.Load(_historyUser)) RecentQueries.Add(query);
+        HasRecentQueries = RecentQueries.Count > 0;
+    }
+
+    private void SaveRecentQueries() => _ = _history.SaveAsync(_historyUser, RecentQueries);
+
+    internal void FlushHistory() => _history.Flush();
+
+    private void InvalidatePresaves()
+    {
+        lock (_presaveLock)
         {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string filePath = Path.Combine(appData, "YMusic", "recent_searches.json");
-            if (File.Exists(filePath))
-            {
-                string json = File.ReadAllText(filePath);
-                var list = JsonSerializer.Deserialize<List<string>>(json);
-                if (list != null)
-                {
-                    RecentQueries.Clear();
-                    foreach (var item in list)
-                    {
-                        if (!string.IsNullOrWhiteSpace(item))
-                        {
-                            RecentQueries.Add(item.Trim());
-                        }
-                    }
-                }
-            }
-        }
-        catch { }
-        finally
-        {
-            HasRecentQueries = RecentQueries.Count > 0;
+            _presaveVersion++;
+            _presaves = null;
         }
     }
 
-    private void SaveRecentQueries()
+    private async Task<PresavesResult?> GetSearchPresavesAsync(CancellationToken token)
     {
-        var snapshot = RecentQueries.ToList();
-        _ = Task.Run(() =>
+        int version;
+        lock (_presaveLock)
         {
-            try
-            {
-                string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                string dir = Path.Combine(appData, "YMusic");
-                Directory.CreateDirectory(dir);
-                string filePath = Path.Combine(dir, "recent_searches.json");
-                string json = JsonSerializer.Serialize(snapshot);
-                string tmpPath = filePath + ".tmp";
-                File.WriteAllText(tmpPath, json);
-                File.Move(tmpPath, filePath, overwrite: true);
-            }
-            catch { }
-        });
+            version = _presaveVersion;
+            if (_presaves != null && _presaves.ExpiresAt > Environment.TickCount64)
+                return _presaves.Result;
+        }
+
+        var result = await _musicService.GetPresavesAsync(token).ConfigureAwait(false);
+        lock (_presaveLock)
+        {
+            if (result != null && !token.IsCancellationRequested && version == _presaveVersion)
+                _presaves = new(result, Environment.TickCount64 + 30_000);
+        }
+        return result;
     }
 }

@@ -495,46 +495,11 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
             {
                 string trimmed = uriOrFilePath.Trim().Trim('"', '\'');
 
-                // 1. OAuth auto-login: winyandex://auth?token=... or winyandex://login?token=...
-                if (trimmed.StartsWith("winyandex://auth", StringComparison.OrdinalIgnoreCase) ||
-                    trimmed.StartsWith("winyandex://login", StringComparison.OrdinalIgnoreCase))
-                {
-                    string? token = ExtractTokenFromUri(trimmed);
-                    if (!string.IsNullOrWhiteSpace(token))
-                    {
-                        App.MainDispatcherQueue?.TryEnqueue(async () =>
-                        {
-                            try
-                            {
-                                var loginVm = App.GetService<LoginViewModel>();
-                                if (loginVm != null)
-                                {
-                                    bool ok = await loginVm.LoginWithOAuthTokenAsync(token);
-                                    bool isEn = App.Loc?.CurrentLanguage == "en";
-                                    var playerBar = App.GetService<PlayerBarViewModel>();
-                                    if (ok)
-                                    {
-                                        playerBar?.ShowToast(isEn ? "Signed in successfully! Welcome." : "Вход выполнен успешно! Добро пожаловать.");
-                                    }
-                                    else
-                                    {
-                                        playerBar?.ShowToast(isEn ? "Authorization error: invalid token" : "Ошибка авторизации: неверный токен");
-                                    }
-                                }
-                            }
-                            catch (Exception authEx)
-                            {
-                                Debug.WriteLine($"[CustomThemeService] Auth callback error: {authEx.Message}");
-                            }
-                        });
-                        return;
-                    }
-                }
-
-                // 2. Theme installation via protocol: winyandex://theme/...
+                // A protocol activation may install a theme, but must never authenticate a user.
                 if (trimmed.StartsWith("winyandex://", StringComparison.OrdinalIgnoreCase))
                 {
                     var uri = new Uri(trimmed);
+                    if (uri.Host is "auth" or "login") return;
                     string query = uri.Query;
                     string? url = null;
                     string? id = null;
@@ -630,16 +595,6 @@ public sealed class CustomThemeService : ICustomThemeService, IDisposable
                 });
             }
         });
-    }
-
-    private static string? ExtractTokenFromUri(string uriString)
-    {
-        var match = System.Text.RegularExpressions.Regex.Match(uriString, @"(?:token|access_token)=([^&#]+)");
-        if (match.Success)
-        {
-            return Uri.UnescapeDataString(match.Groups[1].Value);
-        }
-        return null;
     }
 
     private static string ExtractThemeIdFromUri(string uriString)

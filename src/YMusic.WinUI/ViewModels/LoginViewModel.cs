@@ -34,79 +34,29 @@ public sealed partial class LoginViewModel : BaseViewModel
         _credentialStorage = credentialStorage;
         _audioPlayer = audioPlayer;
 
-        _musicService.UnauthorizedResponseReceived += (_, _) =>
+        _musicService.UnauthorizedResponseReceived += (_, session) => RunOnUi(() =>
         {
-            HandleUnauthorized();
-        };
+            // Even a valid 401 may have waited in the dispatcher across a new login.
+            if (_musicService.SessionToken == session)
+                EndSession(expired: true);
+        });
     }
 
-    public async Task CheckExistingLoginAsync()
+    public async Task<bool> LoginWithOAuthTokenAsync(string token, CancellationToken cancellationToken = default)
     {
-        string? storedToken = _credentialStorage.GetToken();
-        if (string.IsNullOrWhiteSpace(storedToken))
-        {
-            RunOnUi(() => IsLoggedIn = false);
-            return;
-        }
-
-        SetBusy(true);
-        ClearError();
-
-        try
-        {
-            _musicService.SetOAuthToken(storedToken);
-            var profile = await _musicService.GetAccountStatusAsync();
-
-            if (profile != null && !string.IsNullOrWhiteSpace(profile.UserId))
-            {
-                _credentialStorage.SaveUserId(profile.UserId);
-                RunOnUi(() =>
-                {
-                    CurrentUser = profile;
-                    IsLoggedIn = true;
-                });
-            }
-            else
-            {
-                RunOnUi(() =>
-                {
-                    IsLoggedIn = false;
-                    ErrorMessage = "Unable to connect to Yandex Music. Please check your internet connection.";
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                ErrorMessage = $"Authentication check failed: {ex.Message}";
-                IsLoggedIn = false;
-            });
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
-    [RelayCommand]
-    public async Task<bool> LoginWithOAuthTokenAsync(string token)
-    {
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            SetError("Token cannot be empty.");
+        if (IsBusy || cancellationToken.IsCancellationRequested || string.IsNullOrWhiteSpace(token))
             return false;
-        }
 
         SetBusy(true);
         ClearError();
-
+        string trimmedToken = token.Trim();
+        _musicService.SetOAuthToken(trimmedToken);
+        var session = _musicService.SessionToken;
+        bool saved = false;
         try
         {
-            string trimmedToken = token.Trim();
-            _musicService.SetOAuthToken(trimmedToken);
-
-            var (profile, error) = await _musicService.GetAccountStatusDetailedAsync();
+            var (profile, error) = await _musicService.GetAccountStatusDetailedAsync(cancellationToken);
+            if (session != _musicService.SessionToken || cancellationToken.IsCancellationRequested) return false;
             if (profile == null || string.IsNullOrWhiteSpace(profile.UserId))
             {
                 SetError(error ?? "Invalid or expired token. Could not retrieve profile.");
@@ -114,26 +64,41 @@ public sealed partial class LoginViewModel : BaseViewModel
             }
 
             _credentialStorage.SaveToken(trimmedToken, profile.UserId);
-
-            RunOnUi(() =>
-            {
-                CurrentUser = profile;
-                IsLoggedIn = true;
-                TokenInput = string.Empty;
-                LoginSucceeded?.Invoke(this, EventArgs.Empty);
-            });
-
+            saved = true;
+            CurrentUser = profile;
+            IsLoggedIn = true;
+            TokenInput = string.Empty;
+            LoginSucceeded?.Invoke(this, EventArgs.Empty);
+            _ = LoadPreferencesAsync(_musicService, session);
             return true;
+        }
+        catch (OperationCanceledException) when (session.IsCancellationRequested || cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception ex)
         {
-            SetError($"Login error: {ex.Message}");
+            if (session == _musicService.SessionToken)
+                SetError($"Login error: {ex.Message}");
             return false;
         }
         finally
         {
+            if (!saved && _musicService.SessionToken == session)
+                _musicService.SetOAuthToken(string.Empty);
             SetBusy(false);
         }
+    }
+
+    internal static async Task LoadPreferencesAsync(IYandexMusicService service, CancellationToken session)
+    {
+        try
+        {
+            await Task.WhenAll(service.EnsureLikedTracksLoadedAsync(session),
+                               service.EnsureDislikedTracksLoadedAsync(session));
+        }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Failed to load track preferences: {ex.Message}"); }
     }
 
     [RelayCommand]
@@ -149,27 +114,19 @@ public sealed partial class LoginViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private void Logout()
-    {
-        _credentialStorage.RemoveToken();
-        _audioPlayer.StopAndClear();
-        RunOnUi(() =>
-        {
-            CurrentUser = null;
-            IsLoggedIn = false;
-            LoggedOut?.Invoke(this, EventArgs.Empty);
-        });
-    }
+    private void Logout() => EndSession(expired: false);
 
-    private void HandleUnauthorized()
+    private void EndSession(bool expired)
     {
+        _musicService.SetOAuthToken(string.Empty);
         _credentialStorage.RemoveToken();
         _audioPlayer.StopAndClear();
         RunOnUi(() =>
         {
             CurrentUser = null;
             IsLoggedIn = false;
-            ErrorMessage = "Session expired. Please log in again.";
+            TokenInput = string.Empty;
+            ErrorMessage = expired ? "Session expired. Please log in again." : null;
             LoggedOut?.Invoke(this, EventArgs.Empty);
         });
     }

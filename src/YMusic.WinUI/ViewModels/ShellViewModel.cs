@@ -320,51 +320,29 @@ public sealed partial class ShellViewModel : BaseViewModel
 
     public async Task InitializeAsync()
     {
+        var session = _musicService.SessionToken;
         if (_credentialStorage.HasToken())
         {
             try
             {
-                string? storedToken = _credentialStorage.GetToken();
-                if (!string.IsNullOrWhiteSpace(storedToken))
+                var profile = await _musicService.GetAccountStatusAsync(session);
+                if (!session.IsCancellationRequested && profile != null)
                 {
-                    _musicService.SetOAuthToken(storedToken);
-                }
-
-                var profile = await _musicService.GetAccountStatusAsync();
-                RunOnUi(() =>
-                {
-                    if (profile != null)
-                    {
-                        CurrentUser = profile;
-                        IsAuthenticated = true;
-                    }
-                    else
-                    {
-                        // Maintain authentication if valid token is stored
-                        IsAuthenticated = !string.IsNullOrWhiteSpace(_credentialStorage.GetToken());
-                    }
-                });
-
-                if (profile != null)
-                {
-                    _ = _musicService.EnsureLikedTracksLoadedAsync();
-
-                    RunOnUi(() =>
-                    {
-                        var profileVm = App.GetService<ProfileViewModel>();
-                        _ = profileVm.InitializeAsync();
-                    });
+                    if (!string.IsNullOrWhiteSpace(profile.UserId) && profile.UserId != _credentialStorage.GetUserId())
+                        _credentialStorage.SaveUserId(profile.UserId);
+                    CurrentUser = profile;
+                    IsAuthenticated = true;
+                    App.GetService<SearchViewModel>().SwitchAccount(profile.UserId);
+                    _ = LoginViewModel.LoadPreferencesAsync(_musicService, session);
+                    _ = App.GetService<ProfileViewModel>().InitializeAsync();
                 }
             }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { }
             catch (Exception ex)
             {
+                // Keep the stored session for offline use.
                 System.Diagnostics.Debug.WriteLine($"[ShellViewModel Initialize warning] {ex.Message}");
-                RunOnUi(() => IsAuthenticated = !string.IsNullOrWhiteSpace(_credentialStorage.GetToken()));
             }
-        }
-        else
-        {
-            RunOnUi(() => IsAuthenticated = false);
         }
 
         // Check for updates in background (initial check + every 4 hours)

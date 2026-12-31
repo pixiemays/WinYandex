@@ -22,6 +22,11 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     public BulkObservableCollection<Album> LikedAlbums { get; } = new();
     public BulkObservableCollection<Track> SelectedPlaylistTracks { get; } = new();
     private readonly List<Track> _allSelectedTracks = new();
+    private readonly Dictionary<Track, (int Index, string Id, int Revision)> _playlistPositions = new(ReferenceEqualityComparer.Instance);
+    private CancellationTokenSource _libraryLifetime = new();
+    private CancellationTokenSource StartLibraryOperation() =>
+        CancellationTokenSource.CreateLinkedTokenSource(_libraryLifetime.Token, _musicService.SessionToken);
+
     private readonly TrackListFilter _filter;
     [ObservableProperty]
     private int _sortIndex;
@@ -274,6 +279,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     public string PlaylistTitlePlaceholder => Loc?.CurrentLanguage == "en" ? "Playlist name (required)" : "Название плейлиста (обязательно)";
     public string PlaylistDescPlaceholder => Loc?.CurrentLanguage == "en" ? "Description (optional)" : "Описание (необязательно)";
     public string PlaylistPublicToggleText => Loc?.CurrentLanguage == "en" ? "Public playlist" : "Публичный плейлист";
+    public string PlaylistPrivateToggleText => Loc?.CurrentLanguage == "en" ? "Private playlist" : "Приватный плейлист";
     public string SaveButtonText => Loc?.CurrentLanguage == "en" ? "Save" : "Сохранить";
     public string CancelButtonText => Loc?.CurrentLanguage == "en" ? "Cancel" : "Отмена";
     public string DeleteButtonText => Loc?.CurrentLanguage == "en" ? "Delete" : "Удалить";
@@ -309,6 +315,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         OnPropertyChanged(nameof(PreSaveBannerTitle));
         OnPropertyChanged(nameof(PreSaveBannerDescription));
         OnPropertyChanged(nameof(ImportButtonText));
+        OnPropertyChanged(nameof(PlaylistPrivateToggleText));
         OnPropertyChanged(nameof(ImportTooltip));
         OnPropertyChanged(nameof(ImportDialogTitle));
         OnPropertyChanged(nameof(ImportUrlPlaceholder));
@@ -368,6 +375,9 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
 
     [ObservableProperty]
     private string _importCustomTitle = string.Empty;
+
+    [ObservableProperty]
+    private bool _isImportedPlaylistPublic;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotImporting))]
@@ -488,6 +498,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     {
         ImportUrl = string.Empty;
         ImportCustomTitle = string.Empty;
+        IsImportedPlaylistPublic = false;
         IsImporting = false;
         IsImportFinished = false;
         ImportProgressValue = 0;
@@ -506,6 +517,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task StartImportAsync()
     {
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
         if (string.IsNullOrWhiteSpace(ImportUrl)) return;
         if (!_spotifyImportService.IsSupportedUrl(ImportUrl))
         {
@@ -524,7 +537,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
 
         try
         {
-            var spotifyData = await _spotifyImportService.FetchSpotifyPlaylistAsync(ImportUrl);
+            var spotifyData = await _spotifyImportService.FetchSpotifyPlaylistAsync(ImportUrl, ct);
+            if (ct.IsCancellationRequested) return;
             if (spotifyData == null || spotifyData.Tracks.Count == 0)
             {
                 ImportStatusText = Loc?.CurrentLanguage == "en"
@@ -541,6 +555,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             {
                 RunOnUi(() =>
                 {
+                    if (ct.IsCancellationRequested || !IsImporting) return;
                     ImportProgressValue = report.Total > 0 ? (double)report.Current / report.Total * 100.0 : 0.0;
                     ImportStatusText = Loc?.CurrentLanguage == "en"
                         ? $"Searching Yandex Music: {report.Current} / {report.Total} (found: {report.FoundCount})...\n{report.CurrentTrackName}"
@@ -551,31 +566,47 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             var result = await _spotifyImportService.ImportToYandexAsync(
                 spotifyData,
                 targetTitle,
-                progress);
+                progress,
+                ct,
+                isPublic: IsImportedPlaylistPublic);
 
             await RunOnUiAsync(() =>
             {
-                IsImportFinished = true;
+                if (ct.IsCancellationRequested) return;
+                bool en = Loc?.CurrentLanguage == "en";
+                int unmatched = result.TotalTracks - result.FoundTracks;
+                string summary = en
+                    ? $"Loaded {result.TotalTracks} tracks from Spotify. Matched {result.FoundTracks}, skipped {unmatched}. Confirmed in Yandex Music: {result.ConfirmedTracks}."
+                    : $"Из Spotify получено {result.TotalTracks}. Найдено совпадений: {result.FoundTracks}, пропущено: {unmatched}. Подтверждено в Яндекс Музыке: {result.ConfirmedTracks}.";
+                if (spotifyData.SourceIncomplete)
+                    summary += en ? " The Spotify list may be incomplete." : " Список из Spotify может быть неполным.";
+                if (result.CreatedPlaylist == null)
+                {
+                    ImportStatusText = (result.FoundTracks == 0
+                        ? (en ? "No reliable matches. " : "Нет надёжных совпадений. ")
+                        : (en ? "Playlist creation could not be confirmed. " : "Не удалось подтвердить создание плейлиста. ")) + summary;
+                    return;
+                }
                 LastImportedPlaylist = result.CreatedPlaylist;
-
-                ImportResultSummary = Loc?.CurrentLanguage == "en"
-                    ? $"Successfully imported {result.FoundTracks} of {result.TotalTracks} tracks into \"{result.CreatedPlaylist?.Title ?? targetTitle}\"!"
-                    : $"Успешно импортировано {result.FoundTracks} из {result.TotalTracks} треков в плейлист «{result.CreatedPlaylist?.Title ?? targetTitle}»!";
+                ImportResultSummary = result.ConfirmedTracks < result.FoundTracks
+                    ? (en ? "Some additions could not be confirmed. " : "Не все добавления удалось подтвердить. ") + summary
+                    : summary;
+                IsImportFinished = true;
             });
 
-            await LoadPlaylistsAsync();
+            if (!ct.IsCancellationRequested && result.CreatedPlaylist != null) await LoadPlaylistsAsync();
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[StartImportAsync error] {ex.Message}");
             RunOnUi(() =>
             {
-                ImportStatusText = ex.Message;
+                if (!ct.IsCancellationRequested) ImportStatusText = ex.Message;
             });
         }
         finally
         {
-            RunOnUi(() => IsImporting = false);
+            RunOnUi(() => { if (!ct.IsCancellationRequested) IsImporting = false; });
         }
     }
 
@@ -609,6 +640,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task CreatePlaylistAsync()
     {
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
         string title = NewPlaylistTitle?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -626,7 +659,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             var playlist = await _musicService.CreatePlaylistAsync(
                 title,
                 string.IsNullOrWhiteSpace(NewPlaylistDescription) ? null : NewPlaylistDescription.Trim(),
-                IsNewPlaylistPublic);
+                IsNewPlaylistPublic, ct);
+            if (ct.IsCancellationRequested) return;
 
             if (playlist != null)
             {
@@ -682,6 +716,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task SaveEditPlaylistAsync()
     {
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
         var target = PlaylistToEdit ?? SelectedPlaylist;
         if (target == null) return;
 
@@ -700,7 +736,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         try
         {
             string? desc = string.IsNullOrWhiteSpace(EditPlaylistDescription) ? null : EditPlaylistDescription.Trim();
-            bool ok = await _musicService.RenamePlaylistAsync(target.Uid, target.Kind, title, desc);
+            bool ok = await _musicService.RenamePlaylistAsync(target.Uid, target.Kind, title, desc, ct);
+            if (ct.IsCancellationRequested) return;
             if (ok)
             {
                 target.Title = title;
@@ -763,6 +800,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task ConfirmDeletePlaylistAsync()
     {
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
         var target = PlaylistToDelete;
         if (target == null) return;
 
@@ -774,13 +813,14 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             bool ok;
             if (isOwned)
             {
-                ok = await _musicService.DeletePlaylistAsync(target.Uid, target.Kind);
+                ok = await _musicService.DeletePlaylistAsync(target.Uid, target.Kind, ct);
             }
             else
             {
-                ok = await _musicService.UnlikePlaylistAsync(target.Uid, target.Kind);
+                ok = await _musicService.UnlikePlaylistAsync(target.Uid, target.Kind, ct);
             }
 
+            if (ct.IsCancellationRequested) return;
             if (ok)
             {
                 var matching = Playlists.Where(p => p.Uid == target.Uid && p.Kind == target.Kind).ToList();
@@ -828,42 +868,32 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task RemoveTrackFromCurrentPlaylistAsync(Track? track)
     {
-        if (track == null || SelectedPlaylist == null || !IsSelectedPlaylistOwned) return;
-
-        int index = _allSelectedTracks.IndexOf(track);
-        if (index < 0) return;
+        var playlist = SelectedPlaylist;
+        if (track == null || playlist == null || !IsSelectedPlaylistOwned) return;
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
+        bool en = Loc?.CurrentLanguage == "en";
 
         try
         {
-            bool ok = await _musicService.RemoveTrackFromPlaylistAsync(SelectedPlaylist.Uid, SelectedPlaylist.Kind, index);
-            if (ok)
-            {
-                SelectedPlaylistTracks.Remove(track);
-                _allSelectedTracks.Remove(track);
-                ApplyTrackFilter();
-                UpdateFormattedTrackCountAndDuration();
-                ShowToast(Loc?.CurrentLanguage == "en" ? "Track removed from playlist" : "Трек удалён из плейлиста");
-            }
-            else
-            {
-                ShowToast(Loc?.CurrentLanguage == "en" ? "Failed to remove track" : "Не удалось удалить трек");
-            }
+            bool removed = _playlistPositions.TryGetValue(track, out var item) &&
+                await _musicService.RemoveTrackFromPlaylistAsync(
+                    playlist.Uid, playlist.Kind, item.Index, item.Id, item.Revision, ct);
+
+            if (ct.IsCancellationRequested || !ReferenceEquals(SelectedPlaylist, playlist)) return;
+            // Do not patch a filtered list using a server index. Reload after either
+            // outcome, including a revision conflict or an unconfirmed response.
+            await SelectPlaylistAsync(playlist);
+            if (ct.IsCancellationRequested || !playlist.Equals(SelectedPlaylist)) return;
+            ShowToast(removed
+                ? (en ? "Track removed from playlist" : "Трек удалён из плейлиста")
+                : (en ? "Removal could not be confirmed. Check the refreshed playlist before trying again."
+                      : "Удаление не подтверждено. Проверьте обновлённый плейлист перед повторной попыткой."));
         }
         catch (Exception ex)
         {
-            ShowToast(ex.Message);
+            if (!ct.IsCancellationRequested) ShowToast(ex.Message);
         }
-    }
-
-    private void UpdateFormattedTrackCountAndDuration()
-    {
-        FormattedTrackCount = PluralizationHelper.FormatTrackCount(SelectedPlaylistTracks.Count);
-        long totalMs = SelectedPlaylistTracks.Sum(t => t.DurationMs);
-        var totalSpan = TimeSpan.FromMilliseconds(totalMs);
-        FormattedDuration = totalMs > 0 ? PluralizationHelper.FormatDuration(totalSpan) : string.Empty;
-        OnPropertyChanged(nameof(HasFormattedDuration));
-        OnPropertyChanged(nameof(HasTrackCountOrDuration));
-        OnPropertyChanged(nameof(HasTracksToFilter));
     }
 
     private void ShowToast(string message)
@@ -874,46 +904,37 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [RelayCommand]
     public async Task LoadPlaylistsAsync()
     {
-        if (string.IsNullOrWhiteSpace(_musicService.CurrentToken))
-        {
-            var token = _credentialStorage.GetToken();
-            if (!string.IsNullOrWhiteSpace(token))
-            {
-                _musicService.SetOAuthToken(token);
-            }
-        }
-
-        string? userId = _credentialStorage.GetUserId();
-        if (string.IsNullOrWhiteSpace(userId))
-        {
-            var profile = await _musicService.GetAccountStatusAsync();
-            if (profile != null && !string.IsNullOrWhiteSpace(profile.UserId))
-            {
-                userId = profile.UserId;
-                _credentialStorage.SaveUserId(userId);
-            }
-            else
-            {
-                SetError("User ID not available. Please log in.");
-                return;
-            }
-        }
-
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
+        if (string.IsNullOrWhiteSpace(_musicService.CurrentToken)) return;
         SetBusy(true);
         ClearError();
 
         try
         {
-            var playlistsTask = _musicService.GetUserPlaylistsAsync(userId);
-            var albumsTask = _musicService.GetLikedAlbumsAsync(userId);
+            string? userId = _credentialStorage.GetUserId();
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                var profile = await _musicService.GetAccountStatusAsync(ct);
+                if (ct.IsCancellationRequested) return;
+                userId = profile?.UserId;
+                if (string.IsNullOrWhiteSpace(userId))
+                {
+                    SetError("User ID not available. Please log in.");
+                    return;
+                }
+            }
 
+            var playlistsTask = _musicService.GetUserPlaylistsAsync(userId, ct);
+            var albumsTask = _musicService.GetLikedAlbumsAsync(userId, ct);
             await Task.WhenAll(playlistsTask, albumsTask).ConfigureAwait(false);
 
             var playlists = await playlistsTask.ConfigureAwait(false);
             var albums = await albumsTask.ConfigureAwait(false);
 
-            RunOnUi(() =>
+            await RunOnUiAsync(() =>
             {
+                if (ct.IsCancellationRequested) return;
                 foreach (var playlist in playlists)
                 {
                     playlist.IsPinned = _pinnedItemsService.IsPlaylistPinned(playlist.Uid, playlist.Kind);
@@ -950,29 +971,33 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            SetError($"Failed to load library: {ex.Message}");
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetError($"Failed to load library: {ex.Message}"); });
         }
         finally
         {
-            SetBusy(false);
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetBusy(false); });
         }
     }
 
     [RelayCommand]
     public async Task SelectPlaylistAsync(Playlist? playlist)
     {
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
         if (playlist != null)
         {
             playlist.IsPinned = _pinnedItemsService.IsPlaylistPinned(playlist.Uid, playlist.Kind);
         }
 
-        RunOnUi(() =>
+        await RunOnUiAsync(() =>
         {
+            if (ct.IsCancellationRequested) return;
             SelectedPlaylist = playlist;
             OnPropertyChanged(nameof(IsDetailPinned));
 
             _filter.Invalidate();
             _allSelectedTracks.Clear();
+            _playlistPositions.Clear();
             SelectedPlaylistTracks.Clear();
             FormattedDuration = string.Empty;
             SearchFilter = string.Empty;
@@ -988,7 +1013,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             }
         });
 
-        if (playlist == null)
+        if (ct.IsCancellationRequested || playlist == null)
         {
             return;
         }
@@ -1017,9 +1042,9 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 try { await task.ConfigureAwait(false); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[PlaylistsViewModel] EnsureLiked warning: {ex.Message}"); }
             }
-            var likedTracksTask = SafeAsync(_musicService.EnsureLikedTracksLoadedAsync());
-            var likedPlaylistsTask = SafeAsync(_musicService.EnsureLikedPlaylistsLoadedAsync());
-            var playlistTask = _musicService.GetPlaylistWithTracksAsync(effectiveUid, playlist.Kind);
+            var likedTracksTask = SafeAsync(_musicService.EnsureLikedTracksLoadedAsync(ct));
+            var likedPlaylistsTask = SafeAsync(_musicService.EnsureLikedPlaylistsLoadedAsync(ct));
+            var playlistTask = _musicService.GetPlaylistWithTracksAsync(effectiveUid, playlist.Kind, ct);
             await Task.WhenAll(likedTracksTask, likedPlaylistsTask, playlistTask).ConfigureAwait(false);
             var fullPlaylist = await playlistTask;
             if (fullPlaylist != null)
@@ -1031,21 +1056,11 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 fullPlaylist.IsPinned = _pinnedItemsService.IsPlaylistPinned(fullPlaylist.Uid, fullPlaylist.Kind);
                 fullPlaylist.IsLiked = _musicService.IsPlaylistLiked(fullPlaylist.Uid, fullPlaylist.Kind);
             }
-            var tracks = fullPlaylist?.ResolvedTracks ?? new List<Track>();
-
-            if (tracks.Count == 0 && fullPlaylist?.Tracks != null && fullPlaylist.Tracks.Count > 0)
-            {
-                var trackIds = fullPlaylist.Tracks.Select(t => t.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
-                if (trackIds.Count > 0)
-                {
-                    var fetched = await _musicService.GetTracksAsync(trackIds).ConfigureAwait(false);
-                    tracks = fetched.ToList();
-                }
-            }
+            if (ct.IsCancellationRequested) return;
 
             await RunOnUiAsync(() =>
             {
-                if (SelectedPlaylist?.Uid != playlist.Uid || SelectedPlaylist?.Kind != playlist.Kind) return;
+                if (ct.IsCancellationRequested || SelectedPlaylist?.Uid != playlist.Uid || SelectedPlaylist?.Kind != playlist.Kind) return;
 
                 if (fullPlaylist != null)
                 {
@@ -1056,9 +1071,23 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 }
                 _filter.Invalidate();
                 _allSelectedTracks.Clear();
-                foreach (var t in tracks)
+                _playlistPositions.Clear();
+                if (fullPlaylist != null)
                 {
-                    _allSelectedTracks.Add(t);
+                    // Index the unfiltered server entries. Missing tracks still occupy a slot.
+                    for (int i = 0; i < fullPlaylist.Tracks.Count; i++)
+                    {
+                        var item = fullPlaylist.Tracks[i];
+                        if (item.Track is not { } track) continue;
+                        _allSelectedTracks.Add(track);
+                        if (!Track.IsSameTrackId(track.Id, item.Id)) continue;
+                        // A shared instance has no unique occurrence in a track-only command.
+                        if (!_playlistPositions.TryAdd(track, (i, item.Id, fullPlaylist.Revision)))
+                            _playlistPositions[track] = (-1, string.Empty, 0);
+                    }
+                    var duration = TimeSpan.FromMilliseconds(_allSelectedTracks.Sum(t => t.DurationMs));
+                    FormattedDuration = PluralizationHelper.FormatDuration(duration);
+                    OnPropertyChanged(nameof(HasFormattedDuration));
                 }
                 ApplyTrackFilter();
             });
@@ -1066,11 +1095,11 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            SetError($"Failed to load playlist tracks: {ex.Message}");
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetError($"Failed to load playlist tracks: {ex.Message}"); });
         }
         finally
         {
-            SetBusy(false);
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetBusy(false); });
         }
     }
 
@@ -1120,6 +1149,9 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     public async Task OpenAlbumAsync(Album? album)
     {
         if (album == null) return;
+        using var operation = StartLibraryOperation();
+        var ct = operation.Token;
+        _playlistPositions.Clear();
 
         App.GetService<INavigationService>().Record(new NavigationEntry("Album", album.Id, Title: album.Title));
         if (IsDetailOpen && SelectedAlbum != null && SelectedAlbum.Id == album.Id)
@@ -1177,14 +1209,14 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 try { await task.ConfigureAwait(false); }
                 catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[PlaylistsViewModel] EnsureLiked warning: {ex.Message}"); }
             }
-            var likedTracksTask = SafeAsync(_musicService.EnsureLikedTracksLoadedAsync());
-            var likedAlbumsTask = SafeAsync(_musicService.EnsureLikedAlbumsLoadedAsync());
-            var albumTask = _musicService.GetAlbumWithTracksAsync(album.Id);
+            var likedTracksTask = SafeAsync(_musicService.EnsureLikedTracksLoadedAsync(ct));
+            var likedAlbumsTask = SafeAsync(_musicService.EnsureLikedAlbumsLoadedAsync(ct));
+            var albumTask = _musicService.GetAlbumWithTracksAsync(album.Id, ct);
             await Task.WhenAll(likedTracksTask, likedAlbumsTask, albumTask).ConfigureAwait(false);
             var fullAlbum = await albumTask;
             if (fullAlbum == null || fullAlbum.IsNotFound || string.IsNullOrWhiteSpace(fullAlbum.Title))
             {
-                fullAlbum = await _musicService.GetAlbumAsync(album.Id).ConfigureAwait(false);
+                fullAlbum = await _musicService.GetAlbumAsync(album.Id, ct).ConfigureAwait(false);
             }
 
             if (fullAlbum != null && !fullAlbum.IsNotFound && !string.IsNullOrWhiteSpace(fullAlbum.Title))
@@ -1210,7 +1242,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
             {
                 try
                 {
-                    var presaves = await _musicService.GetPresavesAsync().ConfigureAwait(false);
+                    var presaves = await _musicService.GetPresavesAsync(ct).ConfigureAwait(false);
                     var presavedAlbum = presaves?.UpcomingAlbums?.FirstOrDefault(a => a.Id == album.Id);
                     if (presavedAlbum != null)
                     {
@@ -1294,7 +1326,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
                 {
                     try
                     {
-                        var fetchedTracks = await _musicService.GetTracksAsync(missingIds).ConfigureAwait(false);
+                        var fetchedTracks = await _musicService.GetTracksAsync(missingIds, ct).ConfigureAwait(false);
                         var fetchedDict = fetchedTracks.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
 
                         var existingDict = tracks.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);
@@ -1366,7 +1398,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
 
             await RunOnUiAsync(() =>
             {
-                if (SelectedAlbum?.Id != album.Id) return;
+                if (ct.IsCancellationRequested || SelectedAlbum?.Id != album.Id) return;
 
                 if (fullAlbum != null)
                 {
@@ -1413,11 +1445,11 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            SetError($"Failed to load album tracks: {ex.Message}");
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetError($"Failed to load album tracks: {ex.Message}"); });
         }
         finally
         {
-            SetBusy(false);
+            await RunOnUiAsync(() => { if (!ct.IsCancellationRequested) SetBusy(false); });
         }
     }
 
@@ -1453,6 +1485,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         SelectedAlbum = null;
         SearchFilter = string.Empty;
         _filter.Invalidate();
+        _playlistPositions.Clear();
         _allSelectedTracks.Clear();
         SelectedPlaylistTracks.Clear();
 
@@ -1722,8 +1755,22 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
 
     public void Reset()
     {
+        var previous = Interlocked.Exchange(ref _libraryLifetime, new CancellationTokenSource());
+        previous.Cancel();
+        previous.Dispose();
         RunOnUi(() =>
         {
+            IsBusy = false;
+            ErrorMessage = null;
+            _previousPlaylist = null;
+            _playlistPositions.Clear();
+            IsImportDialogOpen = false;
+            IsImporting = false;
+            IsImportFinished = false;
+            LastImportedPlaylist = null;
+            ImportUrl = ImportCustomTitle = ImportStatusText = ImportResultSummary = string.Empty;
+            IsCreatePlaylistDialogOpen = IsEditPlaylistDialogOpen = IsDeletePlaylistDialogOpen = false;
+            PlaylistToDelete = PlaylistToEdit = null;
             Playlists.Clear();
             LikedAlbums.Clear();
             _filter.Invalidate();

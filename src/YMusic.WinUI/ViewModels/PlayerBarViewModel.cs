@@ -1526,21 +1526,21 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         if (CurrentTrack == null) return;
         var track = CurrentTrack;
         var isEn = Loc?.CurrentLanguage == "en";
+        var session = _musicService.SessionToken;
 
         if (IsCurrentTrackDisliked)
         {
-            IsCurrentTrackDisliked = false;
-            bool ok = await _musicService.UndislikeTrackAsync(track.Id).ConfigureAwait(false);
+            bool ok;
+            try { ok = await _musicService.UndislikeTrackAsync(track.Id, session); }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { return; }
+            if (session.IsCancellationRequested) return;
             if (!ok)
             {
-                RunOnUi(() =>
-                {
-                    if (Track.IsSameTrackId(CurrentTrack?.Id, track.Id))
-                        IsCurrentTrackDisliked = true;
-                });
+                ShowToast(isEn ? "Couldn't remove dislike" : "Не удалось убрать дизлайк");
             }
             else
             {
+                if (Track.IsSameTrackId(CurrentTrack?.Id, track.Id)) IsCurrentTrackDisliked = false;
                 ShowToast(GetLocString("TrackToast_Undisliked", isEn ? "Removed from disliked" : "Удалено из «Не нравится»"));
             }
             return;
@@ -1550,16 +1550,19 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         {
             var waveVm = App.GetService<WaveViewModel>();
             bool wasLiked = _musicService.IsTrackLiked(track.Id);
-            IsCurrentTrackDisliked = true;
-            IsCurrentTrackLiked = false;
-            if (!await _musicService.DislikeTrackAsync(track.Id))
+            bool saved = await _musicService.DislikeTrackAsync(track.LibraryTrackId, session);
+            if (session.IsCancellationRequested) return;
+            if (!saved)
             {
                 if (Track.IsSameTrackId(CurrentTrack?.Id, track.Id))
                 {
                     IsCurrentTrackDisliked = _musicService.IsTrackDisliked(track.Id);
                     IsCurrentTrackLiked = _musicService.IsTrackLiked(track.Id);
                 }
-                ShowToast(isEn ? "Couldn't dislike track" : "Не удалось поставить дизлайк");
+                ShowToast(wasLiked && !_musicService.IsTrackLiked(track.Id)
+                    ? (isEn ? "Dislike failed. Check whether the track is still in favorites."
+                            : "Не удалось поставить дизлайк. Проверьте, остался ли трек в избранном.")
+                    : (isEn ? "Couldn't dislike track" : "Не удалось поставить дизлайк"));
                 return;
             }
             if (_audioPlayer.CurrentTrack == null) return;

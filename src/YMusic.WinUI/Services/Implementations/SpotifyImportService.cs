@@ -152,7 +152,8 @@ public sealed class SpotifyImportService : ISpotifyImportService
                 }
             }
 
-            // Check if there are more tracks and we have an anonymous token
+            // A truncated embed must not look like a complete transfer.
+            bool incomplete = entityType == "playlist" && tracks.Count >= 100;
             if (entityType == "playlist" &&
                 state.TryGetProperty("settings", out var settings) &&
                 settings.TryGetProperty("session", out var session) &&
@@ -162,11 +163,11 @@ public sealed class SpotifyImportService : ISpotifyImportService
                 if (!string.IsNullOrWhiteSpace(accessToken) && tracks.Count >= 100)
                 {
                     // Fetch additional tracks via Spotify Web API
-                    await FetchRemainingTracksViaApiAsync(id, accessToken, tracks, cancellationToken).ConfigureAwait(false);
+                    incomplete = !await FetchRemainingTracksViaApiAsync(id, accessToken, tracks, cancellationToken).ConfigureAwait(false);
                 }
             }
 
-            return new SpotifyPlaylistData(id, entityType, title, description, coverUrl, tracks);
+            return new SpotifyPlaylistData(id, entityType, title, description, coverUrl, tracks, incomplete);
         }
         catch (OperationCanceledException)
         {
@@ -179,7 +180,7 @@ public sealed class SpotifyImportService : ISpotifyImportService
         }
     }
 
-    private static async Task FetchRemainingTracksViaApiAsync(
+    private static async Task<bool> FetchRemainingTracksViaApiAsync(
         string playlistId,
         string accessToken,
         List<SpotifyTrackItem> tracks,
@@ -235,22 +236,31 @@ public sealed class SpotifyImportService : ISpotifyImportService
                     }
                 }
 
-                if (pageCount == 0 || pageCount < limit) break;
+                if (doc.RootElement.TryGetProperty("next", out var next) && next.ValueKind == JsonValueKind.Null) return true;
+                if (pageCount < limit) return true;
                 offset += pageCount;
             }
-            catch
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
             {
                 break;
             }
         }
+        return false;
     }
 
     public async Task<ImportResult> ImportToYandexAsync(
         SpotifyPlaylistData spotifyData,
         string? targetPlaylistTitle = null,
         IProgress<ImportProgressReport>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool isPublic = false)
     {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(_musicService.SessionToken, cancellationToken);
+        cancellationToken = operation.Token;
         string playlistTitle = !string.IsNullOrWhiteSpace(targetPlaylistTitle)
             ? targetPlaylistTitle
             : spotifyData.Title;
@@ -282,97 +292,53 @@ public sealed class SpotifyImportService : ISpotifyImportService
             await Task.Delay(40, cancellationToken).ConfigureAwait(false);
         }
 
+        int confirmed = 0;
         Playlist? createdPlaylist = null;
         if (matchedTracks.Count > 0)
         {
-            createdPlaylist = await _musicService.CreatePlaylistAsync(playlistTitle, cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            createdPlaylist = await _musicService.CreatePlaylistAsync(playlistTitle, isPublic: isPublic, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (createdPlaylist != null)
             {
-                bool added = await _musicService.AddTracksToPlaylistAsync(
+                cancellationToken.ThrowIfCancellationRequested();
+                int acknowledged = await _musicService.AddTracksToPlaylistAsync(
                     createdPlaylist.Uid,
                     createdPlaylist.Kind,
                     matchedTracks,
                     cancellationToken).ConfigureAwait(false);
 
-                if (added)
-                {
-                    var updated = await _musicService.GetPlaylistWithTracksAsync(
-                        createdPlaylist.Uid,
-                        createdPlaylist.Kind,
-                        cancellationToken).ConfigureAwait(false);
-                    if (updated != null)
-                    {
-                        createdPlaylist = updated;
-                    }
-                }
+                // A failed batch need not mean that the entire playlist is empty.
+                cancellationToken.ThrowIfCancellationRequested();
+                var updated = await _musicService.GetPlaylistWithTracksAsync(
+                    createdPlaylist.Uid, createdPlaylist.Kind, cancellationToken).ConfigureAwait(false);
+                confirmed = updated != null
+                    ? LibraryRules.CountConfirmed(matchedTracks.Select(t => t.TrackId), updated.Tracks.Select(t => t.Id))
+                    : acknowledged;
+                createdPlaylist = updated ?? createdPlaylist;
             }
         }
 
-        return new ImportResult(createdPlaylist, total, matchedTracks.Count, unmatchedNames);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new ImportResult(createdPlaylist, total, matchedTracks.Count, confirmed, unmatchedNames);
     }
 
     private async Task<Track?> FindMatchingYandexTrackAsync(SpotifyTrackItem item, CancellationToken cancellationToken)
     {
-        // 1. Primary search: Clean title + primary artist
-        string cleanTitle = CleanTrackTitle(item.Title);
-        string primaryArtist = item.Artists.Split(',', '&', '/').FirstOrDefault()?.Trim() ?? "";
+        if (item.DurationMs <= 0 || string.IsNullOrWhiteSpace(item.Artists)) return null;
+        string title = Regex.Replace(item.Title, @"\s*\((feat|ft|with)\.?\s+[^\)]+\)", "", RegexOptions.IgnoreCase).Trim();
+        if (title.Length == 0) return null;
+        string primaryArtist = item.Artists.Split(',')[0].Trim();
 
-        string query = !string.IsNullOrWhiteSpace(primaryArtist)
-            ? $"{primaryArtist} {cleanTitle}"
-            : cleanTitle;
-
-        var searchResult = await _musicService.SearchAsync(query, type: "track", cancellationToken: cancellationToken).ConfigureAwait(false);
-        var tracks = searchResult?.Tracks?.Results;
-
-        if (tracks != null && tracks.Count > 0)
+        foreach (var query in new[] { $"{primaryArtist} {title}", title })
         {
-            // Pick best candidate: exact title match or close match
-            foreach (var t in tracks)
-            {
-                if (IsCloseMatch(t.Title, cleanTitle))
-                {
-                    return t;
-                }
-            }
-            return tracks[0];
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await _musicService.SearchAsync(query, type: "track", cancellationToken: cancellationToken).ConfigureAwait(false);
+            var match = result?.Tracks?.Results?
+                .Where(t => t.Available && !string.IsNullOrWhiteSpace(t.Id) && t.Artists.Count > 0 &&
+                    LibraryRules.MatchesRecording(title, item.Artists, item.DurationMs, t.FullTitle, t.Artists[0].Name, t.DurationMs))
+                .MinBy(t => Math.Abs(t.DurationMs - item.DurationMs));
+            if (match != null) return match;
         }
-
-        // 2. Fallback search: just clean title
-        if (!string.IsNullOrWhiteSpace(cleanTitle) && cleanTitle != query)
-        {
-            var fallbackResult = await _musicService.SearchAsync(cleanTitle, type: "track", cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (fallbackResult?.Tracks?.Results?.Count > 0)
-            {
-                return fallbackResult.Tracks.Results[0];
-            }
-        }
-
         return null;
-    }
-
-    private static string CleanTrackTitle(string title)
-    {
-        if (string.IsNullOrWhiteSpace(title)) return "";
-
-        // Remove things like "- Remastered 2011", "(feat. Drake)", "[Bonus Track]"
-        string cleaned = Regex.Replace(title, @"\s*-\s*(remaster(ed)?(\s*\d+)?|live|acoustic|radio edit).*", "", RegexOptions.IgnoreCase);
-        cleaned = Regex.Replace(cleaned, @"\s*\((feat|ft|with)\.?\s+[^\)]+\)", "", RegexOptions.IgnoreCase);
-        cleaned = Regex.Replace(cleaned, @"\s*\[[^\]]+\]", "", RegexOptions.IgnoreCase);
-        return cleaned.Trim();
-    }
-
-    private static bool IsCloseMatch(string? a, string? b)
-    {
-        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
-        string normA = NormalizeForCompare(a);
-        string normB = NormalizeForCompare(b);
-        return normA.Equals(normB, StringComparison.OrdinalIgnoreCase) ||
-               normA.Contains(normB, StringComparison.OrdinalIgnoreCase) ||
-               normB.Contains(normA, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string NormalizeForCompare(string s)
-    {
-        return Regex.Replace(s.ToLowerInvariant(), @"[^a-z0-9а-яё]", "");
     }
 }

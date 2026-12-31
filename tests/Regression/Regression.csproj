@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <CodeDir>../../src/YMusic.WinUI</CodeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <Compile Include="$(CodeDir)/Models/*.cs" />
+    <Compile Include="$(CodeDir)/Converters/JsonConverters.cs" />
+    <Compile Include="$(CodeDir)/Helpers/PluralizationHelper.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/IYandexMusicService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/ISpotifyImportService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/IFckCensorService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/ICredentialStorageService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/IAudioCacheService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/ISettingsService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/ILocalizationService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/ITrackPlaybackCoordinator.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/AudioCacheService.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/SettingsService.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/SpotifyImportService.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/YandexMusicService*.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/YandexBypassProxy.cs" />
+    <Compile Include="$(CodeDir)/Services/Stream*.cs" />
+    <Compile Include="$(CodeDir)/Services/LibraryRules.cs" />
+    <Compile Include="$(CodeDir)/Services/SearchHistoryStore.cs" />
+    <Compile Include="$(CodeDir)/Services/YandexOAuth.cs" />
+    <Compile Include="$(CodeDir)/Services/Implementations/PlaybackStateStorageService.cs" />
+    <Compile Include="$(CodeDir)/Services/Interfaces/IPlaybackStateStorageService.cs" />
+    <Compile Include="$(CodeDir)/ViewModels/SearchViewModel.cs" />
+    <Compile Include="$(CodeDir)/ViewModels/BaseViewModel.cs" />
+    <Compile Include="$(CodeDir)/ViewModels/LoginViewModel.cs" />
+    <Compile Include="$(CodeDir)/ViewModels/LikedTracksViewModel.cs" />
+    <Compile Include="$(CodeDir)/ViewModels/TrackListFilter.cs" />
+  </ItemGroup>
+</Project>

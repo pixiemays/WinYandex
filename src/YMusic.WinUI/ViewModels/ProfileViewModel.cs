@@ -869,9 +869,15 @@ public sealed partial class ProfileViewModel : BaseViewModel
     public string AudioCacheDesc => IsRussian ? "Сохранение треков на диске для мгновенного запуска (0 мс) без повторного скачивания" : "Save played tracks offline on disk for instant 0 ms replay without network re-downloading";
 
     public string CacheLocationTitle => IsRussian ? "Расположение кэша" : "Audio Cache Location";
-    public string CacheLocationDesc => IsRussian ? "Директория на диске для хранения кэшированных треков" : "Disk folder for storing cached audio tracks";
+    public string CacheLocationDesc => IsRussian ? "В выбранной папке будет создана подпапка WinYandex.Cache" : "Tracks are stored in a WinYandex.Cache subfolder of the selected folder";
     public string CurrentCachePath => _audioCacheService.CacheDirectory;
     public bool IsCustomCachePath => !string.IsNullOrEmpty(_settingsService.AudioCacheLocation);
+    public bool HasSettingsSaveError => _settingsService.HasSaveError;
+    public string SettingsSaveWarning => IsRussian ? "Не удалось сохранить настройки на диск." : "Could not save your settings to disk.";
+    public string RetrySaveText => IsRussian ? "Повторить" : "Retry";
+
+    [RelayCommand]
+    private Task RetrySaveAsync() => Task.Run(_settingsService.Flush);
     public string ChangeCacheFolderButtonText => IsRussian ? "Выбрать папку" : "Change Folder";
     public string ResetCacheFolderButtonText => IsRussian ? "По умолчанию" : "Reset";
     public string ResetCacheFolderTooltip => IsRussian ? "Вернуть стандартную папку на диске C:" : "Reset to default folder on drive C:";
@@ -902,7 +908,7 @@ public sealed partial class ProfileViewModel : BaseViewModel
     public string SwitchDisabledText => IsRussian ? "Отключено" : "Disabled";
 
     public string CheckUpdatesButtonText => IsRussian ? "Проверить обновления" : "Check for Updates";
-    public bool IsUpdateReadyToInstall => AvailableUpdate?.IsReadyToInstall == true || _updateService.IsUpdateReadyToInstall;
+    public bool IsUpdateReadyToInstall => AvailableUpdate?.IsReadyToInstall == true;
     public string DownloadUpdateButtonText => IsUpdateReadyToInstall
         ? (Loc?["Update_Modal_InstallRestart"] is { } s && s != "Update_Modal_InstallRestart" ? s : (IsRussian ? "Обновить и перезапустить" : "Update & Restart"))
         : (IsRussian ? "Скачать и обновить" : "Download & Install");
@@ -965,8 +971,10 @@ public sealed partial class ProfileViewModel : BaseViewModel
         _profileCachePath = Path.Combine(_appDataDir, "profile_cache.json");
 
         LoadCachedProfile();
+        _loginViewModel.LoggedOut += OnAccountChanged;
+        _loginViewModel.LoginSucceeded += OnAccountChanged;
 
-        if (_user == null && _credentialStorage.HasToken())
+        if (_user == null && !string.IsNullOrWhiteSpace(_musicService.CurrentToken))
         {
             _isLoggedIn = true;
             _user = _loginViewModel.CurrentUser;
@@ -1159,7 +1167,11 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
         RunOnUi(() =>
         {
-            if (propName == nameof(ISettingsService.PreferredQuality))
+            if (propName == nameof(ISettingsService.HasSaveError))
+            {
+                OnPropertyChanged(nameof(HasSettingsSaveError));
+            }
+            else if (propName == nameof(ISettingsService.PreferredQuality))
             {
                 int newIndex = QualityToIndex(_settingsService.PreferredQuality);
                 if (SelectedQualityIndex != newIndex) SelectedQualityIndex = newIndex;
@@ -1757,94 +1769,100 @@ public sealed partial class ProfileViewModel : BaseViewModel
         _equalizerService.ApplyPreset(value);
     }
 
+    private void OnAccountChanged(object? sender, EventArgs e)
+    {
+        ClearCachedProfile();
+        User = _loginViewModel.CurrentUser;
+        IsLoggedIn = _loginViewModel.IsLoggedIn;
+        LikedTracksCount = 0;
+        PlaylistsCount = 0;
+    }
+
     [RelayCommand]
     public async Task RefreshProfileAsync()
     {
-        if (!await _refreshLock.WaitAsync(0))
-        {
-            // Already refreshing in background, avoid duplicate parallel calls
-            return;
-        }
+        var session = _musicService.SessionToken;
+        try { await _refreshLock.WaitAsync(session); }
+        catch (OperationCanceledException) { return; }
 
         try
         {
-            string? token = _credentialStorage.GetToken();
-            if (string.IsNullOrWhiteSpace(token))
+            if (session != _musicService.SessionToken) return;
+            if (string.IsNullOrWhiteSpace(_musicService.CurrentToken))
             {
                 RunOnUi(() =>
                 {
+                    if (session != _musicService.SessionToken) return;
                     User = null;
                     IsLoggedIn = false;
                     LikedTracksCount = 0;
                     PlaylistsCount = 0;
                     PinnedItemsCount = _pinnedItemsService.GetPinnedItems().Count;
+                    ClearCachedProfile();
                 });
-                ClearCachedProfile();
                 return;
             }
 
-            _musicService.SetOAuthToken(token);
-            var profile = await _musicService.GetAccountStatusAsync();
-            if (profile == null && _loginViewModel.CurrentUser != null)
+            var profile = await _musicService.GetAccountStatusAsync(session);
+            if (session != _musicService.SessionToken) return;
+            string? userId = _loginViewModel.CurrentUser?.UserId ?? _credentialStorage.GetUserId();
+            if (profile == null && !string.IsNullOrWhiteSpace(userId))
             {
-                profile = _loginViewModel.CurrentUser;
+                if (_loginViewModel.CurrentUser?.UserId == userId) profile = _loginViewModel.CurrentUser;
+                else if (User?.UserId == userId) profile = User;
             }
-            if (profile == null && User != null)
+            if (profile == null || string.IsNullOrWhiteSpace(profile.UserId)) return;
+            int likedCount = profile.UserId == User?.UserId ? LikedTracksCount : 0;
+            int playlistsCount = profile.UserId == User?.UserId ? PlaylistsCount : 0;
+
+            try
             {
-                profile = User;
+                var likedIds = await _musicService.GetLikedTrackIdsAsync(profile.UserId, session);
+                if (likedIds != null)
+                {
+                    likedCount = likedIds.Count;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ProfileViewModel] Liked tracks count error: {ex.Message}");
             }
 
-            int likedCount = LikedTracksCount;
-            int playlistsCount = PlaylistsCount;
-
-            if (profile != null && !string.IsNullOrWhiteSpace(profile.UserId))
+            try
             {
-                try
+                if (session != _musicService.SessionToken) return;
+                var playlists = await _musicService.GetUserPlaylistsAsync(profile.UserId, session);
+                if (playlists != null)
                 {
-                    var likedIds = await _musicService.GetLikedTrackIdsAsync(profile.UserId);
-                    if (likedIds != null)
-                    {
-                        likedCount = likedIds.Count;
-                    }
+                    playlistsCount = playlists.Count;
                 }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[ProfileViewModel] Liked tracks count error: {ex.Message}");
-                }
-
-                try
-                {
-                    var playlists = await _musicService.GetUserPlaylistsAsync(profile.UserId);
-                    if (playlists != null)
-                    {
-                        playlistsCount = playlists.Count;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[ProfileViewModel] Playlists count error: {ex.Message}");
-                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ProfileViewModel] Playlists count error: {ex.Message}");
             }
 
             int pinnedCount = _pinnedItemsService.GetPinnedItems().Count;
 
             RunOnUi(() =>
             {
+                if (session != _musicService.SessionToken) return;
                 User = profile;
                 IsLoggedIn = true;
                 LikedTracksCount = likedCount;
                 PlaylistsCount = playlistsCount;
                 PinnedItemsCount = pinnedCount;
+                SaveCachedProfile();
             });
-
-            SaveCachedProfile();
         }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { }
         catch (Exception ex)
         {
             Debug.WriteLine($"[ProfileViewModel] Failed to load profile stats: {ex.Message}");
             RunOnUi(() =>
             {
-                IsLoggedIn = _credentialStorage.HasToken();
+                if (session == _musicService.SessionToken)
+                    IsLoggedIn = !string.IsNullOrEmpty(_musicService.CurrentToken);
             });
         }
         finally
@@ -1857,7 +1875,7 @@ public sealed partial class ProfileViewModel : BaseViewModel
     {
         try
         {
-            if (File.Exists(_profileCachePath) && _credentialStorage.HasToken())
+            if (File.Exists(_profileCachePath) && !string.IsNullOrWhiteSpace(_musicService.CurrentToken))
             {
                 string json = File.ReadAllText(_profileCachePath);
                 var cached = JsonSerializer.Deserialize<ProfileCacheData>(json, new JsonSerializerOptions
@@ -1865,7 +1883,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
                     PropertyNameCaseInsensitive = true
                 });
 
-                if (cached != null && cached.User != null)
+                if (cached?.User != null && !string.IsNullOrWhiteSpace(cached.User.UserId) &&
+                    cached.User.UserId == (_loginViewModel.CurrentUser?.UserId ?? _credentialStorage.GetUserId()))
                 {
                     User = cached.User;
                     IsLoggedIn = true;
@@ -1911,13 +1930,13 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
     private void ClearCachedProfile()
     {
+        _hasCachedProfile = false;
         try
         {
             if (File.Exists(_profileCachePath))
             {
                 File.Delete(_profileCachePath);
             }
-            _hasCachedProfile = false;
         }
         catch (Exception ex)
         {
@@ -1954,11 +1973,6 @@ public sealed partial class ProfileViewModel : BaseViewModel
     [RelayCommand]
     public void Logout()
     {
-        ClearCachedProfile();
-        User = null;
-        IsLoggedIn = false;
-        LikedTracksCount = 0;
-        PlaylistsCount = 0;
         _loginViewModel.LogoutCommand.Execute(null);
     }
 
@@ -2021,12 +2035,14 @@ public sealed partial class ProfileViewModel : BaseViewModel
                 OnPropertyChanged(nameof(IsCustomCachePath));
                 CalculateCacheSize();
                 ShowNotification(IsRussian
-                    ? $"Папка кэша изменена: {selectedPath}"
-                    : $"Cache folder changed: {selectedPath}");
+                    ? $"Папка кэша изменена: {CurrentCachePath}"
+                    : $"Cache folder changed: {CurrentCachePath}");
             }
         }
         catch (Exception ex)
         {
+            OnPropertyChanged(nameof(CurrentCachePath));
+            OnPropertyChanged(nameof(IsCustomCachePath));
             ShowNotification(IsRussian
                 ? $"Ошибка при выборе папки: {ex.Message}"
                 : $"Failed to change cache folder: {ex.Message}");
@@ -2083,6 +2099,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
+            OnPropertyChanged(nameof(CurrentCachePath));
+            OnPropertyChanged(nameof(IsCustomCachePath));
             ShowNotification(IsRussian ? $"Ошибка сброса папки: {ex.Message}" : $"Reset failed: {ex.Message}");
         }
     }
@@ -2094,18 +2112,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
         {
             await _audioCacheService.ClearCacheAsync();
 
-            string cacheFolder = _audioCacheService.CacheDirectory;
-            if (Directory.Exists(cacheFolder))
-            {
-                var files = Directory.GetFiles(cacheFolder);
-                foreach (var f in files)
-                {
-                    try { File.Delete(f); } catch { }
-                }
-            }
-
             CalculateCacheSize();
-            ShowNotification(IsRussian ? "Аудио и системный кэш успешно очищены." : "Audio and application cache successfully cleared.");
+            ShowNotification(IsRussian ? "Аудиокэш очищен." : "Audio cache cleared.");
         }
         catch (Exception ex)
         {
@@ -2187,20 +2195,20 @@ public sealed partial class ProfileViewModel : BaseViewModel
         try
         {
             var update = await _updateService.CheckForUpdatesAsync();
-            AvailableUpdate = update;
-            IsUpdateAvailable = update.IsUpdateAvailable;
-            OnPropertyChanged(nameof(IsUpdateReadyToInstall));
-            OnPropertyChanged(nameof(DownloadUpdateButtonText));
-
-            if (update.IsUpdateAvailable)
+            if (update.Status == UpdateCheckStatus.Canceled)
             {
-                NewVersionTag = $"v{update.LatestVersion}";
-                UpdateReleaseNotes = update.GetReleaseNotes(IsRussian);
-                UpdateStatusText = update.IsReadyToInstall
-                    ? (IsRussian ? $"Обновление {NewVersionTag} готово к установке!" : $"Update {NewVersionTag} is ready to install!")
-                    : (IsRussian ? $"Доступна новая версия: {NewVersionTag}!" : $"New version available: {NewVersionTag}!");
+                UpdateStatusText = IsRussian ? "Проверка отменена." : "Update check canceled.";
+                return;
             }
-            else
+            if (update.Status == UpdateCheckStatus.Failed)
+            {
+                UpdateStatusText = IsRussian
+                    ? "Не удалось проверить обновления. Попробуйте позже."
+                    : "Could not check for updates. Please try again later.";
+                return;
+            }
+            SetAvailableUpdate(update);
+            if (update.Status == UpdateCheckStatus.Current)
             {
                 UpdateStatusText = IsRussian
                     ? $"У вас последняя версия ({update.CurrentVersion})."
@@ -2222,14 +2230,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
     [RelayCommand]
     public async Task DownloadAndInstallUpdateAsync()
     {
-        if (AvailableUpdate == null || IsDownloadingUpdate) return;
-
-        if (AvailableUpdate.IsReadyToInstall || _updateService.IsUpdateReadyToInstall)
-        {
-            UpdateProgressText = IsRussian ? "Перезапуск для установки..." : "Restarting to install...";
-            _updateService.InstallAndRestart(null);
-            return;
-        }
+        var update = AvailableUpdate;
+        if (update?.IsUpdateAvailable != true || IsDownloadingUpdate) return;
 
         IsDownloadingUpdate = true;
         UpdateDownloadProgress = 0;
@@ -2250,14 +2252,14 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
         try
         {
-            string installerPath = await _updateService.DownloadUpdateAsync(AvailableUpdate, progress);
+            string? installerPath = update.IsReadyToInstall ? null : await _updateService.DownloadUpdateAsync(update, progress);
             UpdateProgressText = IsRussian ? "Запуск установщика..." : "Launching installer...";
-            _updateService.InstallAndRestart(installerPath);
+            _updateService.InstallAndRestart(update, installerPath);
         }
         catch (Exception ex)
         {
             IsDownloadingUpdate = false;
-            UpdateStatusText = IsRussian ? $"Не удалось скачать обновление: {ex.Message}" : $"Failed to download update: {ex.Message}";
+            UpdateStatusText = IsRussian ? $"Не удалось установить обновление: {ex.Message}" : $"Failed to install update: {ex.Message}";
             ShowNotification(UpdateStatusText);
         }
     }
@@ -2408,6 +2410,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
         OnPropertyChanged(nameof(CachedItemsText));
         OnPropertyChanged(nameof(CacheLocationTitle));
         OnPropertyChanged(nameof(CacheLocationDesc));
+        OnPropertyChanged(nameof(SettingsSaveWarning));
+        OnPropertyChanged(nameof(RetrySaveText));
         OnPropertyChanged(nameof(CurrentCachePath));
         OnPropertyChanged(nameof(IsCustomCachePath));
         OnPropertyChanged(nameof(ChangeCacheFolderButtonText));
@@ -2717,7 +2721,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
             if (Directory.Exists(_appDataDir))
             {
                 var dirInfo = new DirectoryInfo(_appDataDir);
-                foreach (var file in dirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
+                foreach (var file in dirInfo.EnumerateFiles("*", new EnumerationOptions
+                    { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true }))
                 {
                     try { totalBytes += file.Length; } catch { }
                 }
@@ -2725,14 +2730,9 @@ public sealed partial class ProfileViewModel : BaseViewModel
 
             string currentCache = _audioCacheService.CacheDirectory;
             if (!string.IsNullOrEmpty(currentCache) &&
-                Directory.Exists(currentCache) &&
-                !currentCache.StartsWith(_appDataDir, StringComparison.OrdinalIgnoreCase))
+                !currentCache.StartsWith(Path.TrimEndingDirectorySeparator(_appDataDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
-                var cacheDirInfo = new DirectoryInfo(currentCache);
-                foreach (var file in cacheDirInfo.EnumerateFiles("*", SearchOption.AllDirectories))
-                {
-                    try { totalBytes += file.Length; } catch { }
-                }
+                totalBytes += audioBytes;
             }
 
             string limitStr = _settingsService.CacheSizeLimitMb > 0
@@ -3048,6 +3048,8 @@ public sealed partial class ProfileViewModel : BaseViewModel
         if (disposing)
         {
             _fckCensorService.TrackReplacementChanged -= _fckReplacementChangedHandler;
+            _loginViewModel.LoggedOut -= OnAccountChanged;
+            _loginViewModel.LoginSucceeded -= OnAccountChanged;
         }
         base.Dispose(disposing);
     }

@@ -15,6 +15,7 @@ public sealed class SettingsService : ISettingsService
     private AppSettings _settings = new();
     private System.Threading.Timer? _saveDebounceTimer;
     private bool _isDirty;
+    private int _saveRetry;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,11 +26,14 @@ public sealed class SettingsService : ISettingsService
     public event EventHandler<string>? SettingChanged;
 
     public SettingsService(IYandexMusicService musicService)
+        : this(musicService, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YMusic"))
+    {
+    }
+
+    internal SettingsService(IYandexMusicService musicService, string dir)
     {
         _musicService = musicService;
 
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        string dir = Path.Combine(appData, "YMusic");
         Directory.CreateDirectory(dir);
         _filePath = Path.Combine(dir, "settings.json");
 
@@ -932,6 +936,7 @@ public sealed class SettingsService : ISettingsService
         lock (_lock)
         {
             _isDirty = true;
+            _saveRetry = 0;
             if (_saveDebounceTimer == null)
             {
                 _saveDebounceTimer = new System.Threading.Timer(_ => Flush(), null, 350, Timeout.Infinite);
@@ -943,24 +948,49 @@ public sealed class SettingsService : ISettingsService
         }
     }
 
-    public void Flush()
+    public void Flush() => TryFlush();
+
+    public bool HasSaveError { get; private set; }
+
+    public bool TryFlush()
     {
+        bool success;
+        bool changed;
         lock (_lock)
         {
-            if (!_isDirty) return;
-            _isDirty = false;
+            if (!_isDirty) return true;
+            string tmpPath = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            bool created = false;
             try
             {
-                string json = JsonSerializer.Serialize(_settings, JsonOptions);
-                string tmpPath = _filePath + ".tmp";
-                File.WriteAllText(tmpPath, json);
+                using (var stream = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    JsonSerializer.Serialize(stream, _settings, JsonOptions);
+                    stream.Flush(flushToDisk: true);
+                }
                 File.Move(tmpPath, _filePath, overwrite: true);
+                _isDirty = false;
+                _saveRetry = 0;
+                success = true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[SettingsService] Failed to save settings: {ex.Message}");
+                if (created)
+                {
+                    try { File.Delete(tmpPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+                // Retry transient sharing violations. Leave dirty even after the last retry for shutdown.
+                if (_saveRetry < 3)
+                    _saveDebounceTimer?.Change(1000 << _saveRetry++, Timeout.Infinite);
+                success = false;
             }
+            changed = HasSaveError != !success;
+            HasSaveError = !success;
         }
+        if (changed) NotifyChanged(nameof(HasSaveError));
+        return success;
     }
 
     private void NotifyChanged(string propName)

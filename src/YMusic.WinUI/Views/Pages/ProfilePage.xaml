@@ -26,6 +26,15 @@
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
 
+            <InfoBar IsOpen="{x:Bind ViewModel.HasSettingsSaveError, Mode=OneWay}"
+                     IsClosable="False"
+                     Severity="Warning"
+                     Message="{x:Bind ViewModel.SettingsSaveWarning, Mode=OneWay}">
+                <InfoBar.ActionButton>
+                    <Button Command="{x:Bind ViewModel.RetrySaveCommand}" Content="{x:Bind ViewModel.RetrySaveText, Mode=OneWay}" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
             <!-- Settings Segmented Navigation Bar -->
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"

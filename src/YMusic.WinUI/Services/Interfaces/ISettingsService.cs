@@ -78,4 +78,6 @@ public interface ISettingsService
 
     void Save();
     void Flush();
+    bool HasSaveError { get; }
+    bool TryFlush();
 }

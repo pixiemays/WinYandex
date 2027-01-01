@@ -20,6 +20,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
     private Storyboard? _currentTransition;
     private Storyboard? _textRefreshStoryboard;
+    private Storyboard? _tabTransition;
     private bool _isProgrammaticScrolling;
     private DispatcherQueueTimer? _programmaticScrollResetTimer;
     private DispatcherQueueTimer? _smoothCenterTimer;
@@ -55,6 +56,11 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             {
                 DispatcherQueue.TryEnqueue(AnimateTrackChange);
             }
+            else if (e.PropertyName == nameof(PlayerBarViewModel.IsQueueTab) ||
+                     (e.PropertyName == nameof(PlayerBarViewModel.IsHistory) && ViewModel.IsQueueTab))
+            {
+                DispatcherQueue.TryEnqueue(() => UpdateTabIndicator(animate: true));
+            }
             else if (e.PropertyName == nameof(PlayerBarViewModel.ShowSyncLyricsButton))
             {
                 DispatcherQueue.TryEnqueue(() =>
@@ -73,6 +79,50 @@ public sealed partial class NowPlayingDrawerControl : UserControl
         SeekSlider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(SeekSlider_PointerCaptureLost), true);
 
         DrawerVolumeContainer.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(DrawerVolumeContainer_PointerWheelChanged), true);
+    }
+
+    private void DrawerTab_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateTabIndicator(animate: false);
+
+    private void UpdateTabIndicator(bool animate)
+    {
+        if (!IsLoaded || Visibility != Visibility.Visible || !ViewModel.IsNowPlayingDrawerOpen) return;
+
+        var tab = ViewModel.IsLyricsTab ? LyricsTab : ViewModel.IsHistoryTab ? HistoryTab : QueueTab;
+        double width = tab.ActualWidth;
+        if (width <= 0) return;
+        double x = tab.TransformToVisual(DrawerTabStrip).TransformPoint(default).X;
+
+        // Snapshot the in-flight transform before interrupting a previous selection.
+        double fromX = TabIndicatorTransform.TranslateX;
+        double fromWidth = TabIndicator.Width * TabIndicatorTransform.ScaleX;
+        _tabTransition?.Stop();
+        _tabTransition = null;
+
+        // Lay out the destination once. Only translation and scale animate.
+        TabIndicator.Width = width;
+        TabIndicatorTransform.TranslateX = x;
+        if (!animate || fromWidth <= 0 || !Helpers.PlayerAnimations.Enabled) return;
+
+        var transition = new Storyboard { FillBehavior = FillBehavior.Stop };
+        void AddAnimation(string property, double from, double to)
+        {
+            var animation = new DoubleAnimation
+            {
+                From = from,
+                To = to,
+                Duration = TimeSpan.FromMilliseconds(220),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            Storyboard.SetTarget(animation, TabIndicatorTransform);
+            Storyboard.SetTargetProperty(animation, property);
+            transition.Children.Add(animation);
+        }
+
+        AddAnimation(nameof(TabIndicatorTransform.TranslateX), fromX, x);
+        AddAnimation(nameof(TabIndicatorTransform.ScaleX), fromWidth / width, 1);
+        _tabTransition = transition;
+        transition.Begin();
     }
 
     private void LyricsTab_Click(object sender, RoutedEventArgs e)
@@ -298,6 +348,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
             });
         }
 
+        UpdateTabIndicator(animate: false);
         UpdateResponsiveCoverSize();
         UpdateFullscreenIcon();
         UpdateTitleBarInsets();
@@ -324,6 +375,8 @@ public sealed partial class NowPlayingDrawerControl : UserControl
         }
         _programmaticScrollResetTimer?.Stop();
         _smoothCenterTimer?.Stop();
+        _tabTransition?.Stop();
+        _tabTransition = null;
         _currentTransition?.Stop();
         _currentTransition = null;
         ReleaseHiddenBitmaps();
@@ -584,6 +637,7 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
         Visibility = Visibility.Visible;
         IsHitTestVisible = true;
+        UpdateTabIndicator(animate: false);
 
         UpdateFullscreenIcon();
         CoverImageNext.Opacity = 0.0;
@@ -893,6 +947,8 @@ public sealed partial class NowPlayingDrawerControl : UserControl
 
     public void AnimateClose(Action? onCompleted = null)
     {
+        _tabTransition?.Stop();
+        _tabTransition = null;
         _currentTransition?.Stop();
         _currentTransition = null;
         unchecked { ++_coverTransitionId; }

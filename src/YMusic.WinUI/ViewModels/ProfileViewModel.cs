@@ -2298,9 +2298,34 @@ public sealed partial class ProfileViewModel : BaseViewModel
     [RelayCommand]
     public void NavigateToLogin() => _navigationService.NavigateToTag("Account");
 
+    public string ObsCopyLinkTooltip => App.Loc["Profile_ObsCopyLinkTooltip"];
+    public string ObsOpenPanelTooltip => App.Loc["Profile_ObsOpenPanelTooltip"];
+    public string SelectedPositionLabel => App.Loc["Profile_SelectedPositionLabel"];
+    public string PositionLeft => App.Loc["Profile_PositionLeft"];
+    public string PositionTop => App.Loc["Profile_PositionTop"];
+    public string PositionRight => App.Loc["Profile_PositionRight"];
+    public string PositionSideLeft => App.Loc["Profile_PositionSideLeft"];
+    public string PositionSideRight => App.Loc["Profile_PositionSideRight"];
+    public string PositionBottom => App.Loc["Profile_PositionBottom"];
+    public string OpenThemesFolderTooltip => App.Loc["Profile_OpenThemesFolderTooltip"];
+    public string ImportThemeTooltip => App.Loc["Profile_ImportThemeTooltip"];
+    public string ExportThemeTooltip => App.Loc["Profile_ExportThemeTooltip"];
+
     protected override void OnLanguageChanged()
     {
         base.OnLanguageChanged();
+        OnPropertyChanged(nameof(ObsCopyLinkTooltip));
+        OnPropertyChanged(nameof(ObsOpenPanelTooltip));
+        OnPropertyChanged(nameof(SelectedPositionLabel));
+        OnPropertyChanged(nameof(PositionLeft));
+        OnPropertyChanged(nameof(PositionTop));
+        OnPropertyChanged(nameof(PositionRight));
+        OnPropertyChanged(nameof(PositionSideLeft));
+        OnPropertyChanged(nameof(PositionSideRight));
+        OnPropertyChanged(nameof(PositionBottom));
+        OnPropertyChanged(nameof(OpenThemesFolderTooltip));
+        OnPropertyChanged(nameof(ImportThemeTooltip));
+        OnPropertyChanged(nameof(ExportThemeTooltip));
         OnPropertyChanged(nameof(OutputDeviceTitle));
         OnPropertyChanged(nameof(RefreshDevicesText));
         OnPropertyChanged(nameof(DefaultOutputText));

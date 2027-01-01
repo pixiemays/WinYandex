@@ -275,9 +275,9 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     public string EditPlaylistHeader => Loc?.CurrentLanguage == "en" ? "Edit Playlist" : "Редактировать плейлист";
     public string DeletePlaylistHeader => Loc?.CurrentLanguage == "en" ? "Delete Playlist" : "Удалить плейлист";
     public string PlaylistTitlePlaceholder => Loc?.CurrentLanguage == "en" ? "Playlist name (required)" : "Название плейлиста (обязательно)";
-    public string PlaylistDescPlaceholder => Loc?.CurrentLanguage == "en" ? "Description (optional)" : "Описание (необязательно)";
+    public string PlaylistDescPlaceholder => App.Loc["Playlists_PlaylistDescPlaceholder"];
     public string PlaylistPublicToggleText => Loc?.CurrentLanguage == "en" ? "Public playlist" : "Публичный плейлист";
-    public string PlaylistPrivateToggleText => Loc?.CurrentLanguage == "en" ? "Private playlist" : "Приватный плейлист";
+    public string PlaylistPrivateToggleText => App.Loc["Playlists_PlaylistPrivateToggleText"];
     public string SaveButtonText => Loc?.CurrentLanguage == "en" ? "Save" : "Сохранить";
     public string CancelButtonText => Loc?.CurrentLanguage == "en" ? "Cancel" : "Отмена";
     public string DeleteButtonText => Loc?.CurrentLanguage == "en" ? "Delete" : "Удалить";
@@ -293,8 +293,17 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     public string OpenImportedPlaylistButtonText => Loc?.CurrentLanguage == "en" ? "Open Playlist" : "Открыть плейлист";
     public string CloseButtonText => Loc?.CurrentLanguage == "en" ? "Close" : "Закрыть";
 
+    public string SpotifyLinkHeader => App.Loc["Playlists_SpotifyLinkHeader"];
+    public string ImportTitleHeader => App.Loc["Playlists_ImportTitleHeader"];
+    public string PlaylistNameHeader => App.Loc["Playlists_PlaylistNameHeader"];
+    public string PlaylistDescriptionHeader => App.Loc["Playlists_PlaylistDescriptionHeader"];
+
     protected override void OnLanguageChanged()
     {
+        OnPropertyChanged(nameof(SpotifyLinkHeader));
+        OnPropertyChanged(nameof(ImportTitleHeader));
+        OnPropertyChanged(nameof(PlaylistNameHeader));
+        OnPropertyChanged(nameof(PlaylistDescriptionHeader));
         OnPropertyChanged(nameof(PageTitle));
         OnPropertyChanged(nameof(PlaylistsTabText));
         OnPropertyChanged(nameof(LikedAlbumsTabText));

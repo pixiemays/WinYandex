@@ -440,7 +440,7 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
                 return IsRussian ? "Тайминг" : "Timing";
             }
             string sign = LyricsOffsetSeconds > 0 ? "+" : "";
-            return $"{sign}{LyricsOffsetSeconds:F1}с";
+            return App.Loc.GetString("Lyrics_OffsetBadge", $"{sign}{LyricsOffsetSeconds:F1}");
         }
     }
 
@@ -1167,9 +1167,19 @@ public sealed partial class PlayerBarViewModel : BaseViewModel
         OnPropertyChanged(nameof(VolumePercentageText));
     }
 
+    public string OffsetMinusFive => App.Loc["Lyrics_OffsetMinusFive"];
+    public string OffsetMinusHalf => App.Loc["Lyrics_OffsetMinusHalf"];
+    public string OffsetPlusHalf => App.Loc["Lyrics_OffsetPlusHalf"];
+    public string OffsetPlusFive => App.Loc["Lyrics_OffsetPlusFive"];
+
     protected override void OnLanguageChanged()
     {
         base.OnLanguageChanged();
+        CurrentTrack?.RefreshLocalizedProperties();
+        OnPropertyChanged(nameof(OffsetMinusFive));
+        OnPropertyChanged(nameof(OffsetMinusHalf));
+        OnPropertyChanged(nameof(OffsetPlusHalf));
+        OnPropertyChanged(nameof(OffsetPlusFive));
         OnPropertyChanged(nameof(SpeedText));
         OnPropertyChanged(nameof(PresetNameText));
         OnPropertyChanged(nameof(SavePresetText));

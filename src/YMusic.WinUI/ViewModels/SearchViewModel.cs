@@ -37,7 +37,7 @@ public sealed partial class SearchViewModel : BaseViewModel
     private int _loadMoreRequestId;
 
     public BulkObservableCollection<Track> Tracks { get; } = new();
-    public ObservableCollection<Track> TopTracks { get; } = new();
+    public BulkObservableCollection<Track> TopTracks { get; } = new();
     public BulkObservableCollection<Artist> Artists { get; } = new();
     public BulkObservableCollection<Album> Albums { get; } = new();
     public BulkObservableCollection<Playlist> Playlists { get; } = new();
@@ -170,8 +170,11 @@ public sealed partial class SearchViewModel : BaseViewModel
     public string AlbumsTabHeader => AlbumsTotal > 0 ? $"{GetLoc("Search_Tab_Albums", "Альбомы")} ({AlbumsTotal:N0})" : GetLoc("Search_Tab_Albums", "Альбомы");
     public string PlaylistsTabHeader => PlaylistsTotal > 0 ? $"{GetLoc("Search_Tab_Playlists", "Плейлисты")} ({PlaylistsTotal:N0})" : GetLoc("Search_Tab_Playlists", "Плейлисты");
 
+    public string DeleteRecentQueryTooltip => App.Loc["Search_DeleteRecentQueryTooltip"];
+
     protected override void OnLanguageChanged()
     {
+        OnPropertyChanged(nameof(DeleteRecentQueryTooltip));
         OnPropertyChanged(nameof(PageTitle));
         OnPropertyChanged(nameof(SearchPlaceholder));
         OnPropertyChanged(nameof(ClearSearchTooltip));

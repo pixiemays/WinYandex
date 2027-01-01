@@ -189,7 +189,7 @@
                             Background="#30FFFFFF"
                             BorderThickness="0"
                             Click="CloseThemePreview_Click"
-                            ToolTipService.ToolTip="Закрыть (Esc)">
+                            ToolTipService.ToolTip="{x:Bind ViewModel.CloseOverlayTooltip, Mode=OneWay}">
                         <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="White" />
                     </Button>
                 </Grid>

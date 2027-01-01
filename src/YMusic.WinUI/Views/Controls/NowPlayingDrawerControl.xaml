@@ -330,7 +330,7 @@
                                                         Command="{x:Bind ViewModel.DislikeAndSkipCommand}"
                                                         Visibility="{x:Bind ViewModel.HasTrack, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <MenuFlyoutItem.Icon>
-                                                <FontIcon Glyph="{x:Bind ViewModel.DislikeMenuGlyph, Mode=OneWay}" Foreground="#FF5555" />
+                                                <FontIcon Glyph="{x:Bind ViewModel.DislikeMenuGlyph, Mode=OneWay}" Foreground="{ThemeResource DangerIconForegroundBrush}" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
 
@@ -409,7 +409,7 @@
                                                         Command="{x:Bind ViewModel.RemoveCurrentTrackReplacementCommand}"
                                                         Visibility="{x:Bind ViewModel.IsCurrentTrackReplaced, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <MenuFlyoutItem.Icon>
-                                                <FontIcon Glyph="&#xE74D;" Foreground="#FF5555" />
+                                                <FontIcon Glyph="&#xE74D;" Foreground="{ThemeResource DangerIconForegroundBrush}" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
                                         
@@ -436,7 +436,7 @@
                                                         Command="{x:Bind ViewModel.ReportCurrentTrackCensorshipCommand}"
                                                         Visibility="{x:Bind ViewModel.CanReportCurrentTrack, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <MenuFlyoutItem.Icon>
-                                                <FontIcon Glyph="&#xE7BA;" Foreground="#FFB900" />
+                                                <FontIcon Glyph="&#xE7BA;" Foreground="{ThemeResource WarningIconForegroundBrush}" />
                                             </MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
                                     </MenuFlyout>
@@ -541,7 +541,7 @@
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
                                                 <Button Grid.Column="0"
-                                                        Content="-5 с"
+                                                        Content="{x:Bind ViewModel.OffsetMinusFive, Mode=OneWay}"
                                                         Command="{x:Bind ViewModel.AdjustLyricsOffsetCommand}"
                                                         CommandParameter="-5.0"
                                                         HorizontalAlignment="Stretch"
@@ -549,7 +549,7 @@
                                                         Padding="0"
                                                         helpers:CursorHelper.UseHandCursor="True" />
                                                 <Button Grid.Column="1"
-                                                        Content="-0.5 с"
+                                                        Content="{x:Bind ViewModel.OffsetMinusHalf, Mode=OneWay}"
                                                         Command="{x:Bind ViewModel.AdjustLyricsOffsetCommand}"
                                                         CommandParameter="-0.5"
                                                         HorizontalAlignment="Stretch"
@@ -557,7 +557,7 @@
                                                         Padding="0"
                                                         helpers:CursorHelper.UseHandCursor="True" />
                                                 <Button Grid.Column="2"
-                                                        Content="+0.5 с"
+                                                        Content="{x:Bind ViewModel.OffsetPlusHalf, Mode=OneWay}"
                                                         Command="{x:Bind ViewModel.AdjustLyricsOffsetCommand}"
                                                         CommandParameter="0.5"
                                                         HorizontalAlignment="Stretch"
@@ -565,7 +565,7 @@
                                                         Padding="0"
                                                         helpers:CursorHelper.UseHandCursor="True" />
                                                 <Button Grid.Column="3"
-                                                        Content="+5 с"
+                                                        Content="{x:Bind ViewModel.OffsetPlusFive, Mode=OneWay}"
                                                         Command="{x:Bind ViewModel.AdjustLyricsOffsetCommand}"
                                                         CommandParameter="5.0"
                                                         HorizontalAlignment="Stretch"
@@ -600,18 +600,18 @@
                             </Border>
 
                             <!-- Slopless AI Music Pill in Drawer -->
-                            <Border Height="28"
+                            <Border RequestedTheme="Dark" Height="28"
                                     Padding="8,2"
                                     CornerRadius="8"
-                                    Background="#26EF4444"
-                                    BorderBrush="#80EF4444"
+                                    Background="{ThemeResource BadgeAiBackgroundBrush}"
+                                    BorderBrush="{ThemeResource BadgeAiBorderBrush}"
                                     BorderThickness="1"
                                     ToolTipService.ToolTip="{x:Bind ViewModel.CurrentTrack.AiTooltip, Mode=OneWay}"
                                     VerticalAlignment="Center"
                                     Visibility="{x:Bind ViewModel.CurrentTrack.IsAiTrack, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE99A;" FontSize="10" Foreground="#FFEF4444" />
-                                    <TextBlock Text="{x:Bind ViewModel.CurrentTrack.AiBadgeLabel, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="#FFEF4444" VerticalAlignment="Center" />
+                                    <FontIcon Glyph="&#xE99A;" FontSize="10" Foreground="{ThemeResource BadgeAiForegroundBrush}" />
+                                    <TextBlock Text="{x:Bind ViewModel.CurrentTrack.AiBadgeLabel, Mode=OneWay}" FontSize="11" FontWeight="Bold" Foreground="{ThemeResource BadgeAiForegroundBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -821,37 +821,51 @@
                             BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                             Background="{ThemeResource ControlFillColorDefaultBrush}" Margin="20,0,0,12">
                         <Border.Resources>
-                            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#32FFFFFF" />
-                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#40FFFFFF" />
-                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#26FFFFFF" />
-                            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#1CFFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#10FFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="Transparent" />
                             <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="{ThemeResource TextFillColorPrimary}" />
                             <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="{ThemeResource TextFillColorPrimary}" />
                             <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="{ThemeResource TextFillColorSecondary}" />
                         </Border.Resources>
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <ToggleButton Style="{StaticResource DrawerTab}" Click="LyricsTab_Click"
-                                          IsChecked="{x:Bind ViewModel.IsLyricsTab, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="7">
-                                    <FontIcon Glyph="&#xE8E4;" FontSize="13" />
-                                    <TextBlock Text="{x:Bind ViewModel.LyricsTabText, Mode=OneWay}" />
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton Style="{StaticResource DrawerTab}" Click="QueueTab_Click"
-                                          IsChecked="{x:Bind ViewModel.IsUpcomingTab, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="7">
-                                    <FontIcon Glyph="&#xE8FD;" FontSize="13" />
-                                    <TextBlock Text="{x:Bind ViewModel.QueueText, Mode=OneWay}" />
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton Style="{StaticResource DrawerTab}" Click="HistoryTab_Click"
-                                          IsChecked="{x:Bind ViewModel.IsHistoryTab, Mode=OneWay}">
-                                <StackPanel Orientation="Horizontal" Spacing="7">
-                                    <FontIcon Glyph="&#xE81C;" FontSize="13" />
-                                    <TextBlock Text="{x:Bind ViewModel.HistoryText, Mode=OneWay}" />
-                                </StackPanel>
-                            </ToggleButton>
-                        </StackPanel>
+                        <Grid x:Name="DrawerTabStrip">
+                            <Border x:Name="TabIndicator" HorizontalAlignment="Left" Width="0"
+                                    CornerRadius="17" BorderThickness="1" IsHitTestVisible="False"
+                                    Background="#32FFFFFF" BorderBrush="#1CFFFFFF">
+                                <Border.RenderTransform>
+                                    <CompositeTransform x:Name="TabIndicatorTransform" />
+                                </Border.RenderTransform>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <ToggleButton x:Name="LyricsTab" Style="{StaticResource DrawerTab}"
+                                              Click="LyricsTab_Click" SizeChanged="DrawerTab_SizeChanged"
+                                              IsChecked="{x:Bind ViewModel.IsLyricsTab, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <FontIcon Glyph="&#xE8E4;" FontSize="13" />
+                                        <TextBlock Text="{x:Bind ViewModel.LyricsTabText, Mode=OneWay}" />
+                                    </StackPanel>
+                                </ToggleButton>
+                                <ToggleButton x:Name="QueueTab" Style="{StaticResource DrawerTab}"
+                                              Click="QueueTab_Click" SizeChanged="DrawerTab_SizeChanged"
+                                              IsChecked="{x:Bind ViewModel.IsUpcomingTab, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <FontIcon Glyph="&#xE8FD;" FontSize="13" />
+                                        <TextBlock Text="{x:Bind ViewModel.QueueText, Mode=OneWay}" />
+                                    </StackPanel>
+                                </ToggleButton>
+                                <ToggleButton x:Name="HistoryTab" Style="{StaticResource DrawerTab}"
+                                              Click="HistoryTab_Click" SizeChanged="DrawerTab_SizeChanged"
+                                              IsChecked="{x:Bind ViewModel.IsHistoryTab, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <FontIcon Glyph="&#xE81C;" FontSize="13" />
+                                        <TextBlock Text="{x:Bind ViewModel.HistoryText, Mode=OneWay}" />
+                                    </StackPanel>
+                                </ToggleButton>
+                            </StackPanel>
+                        </Grid>
                     </Border>
                     <Grid Grid.Row="1" RequestedTheme="Dark" Margin="20,0,0,0"
                           Visibility="{x:Bind ViewModel.IsQueueTab, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">

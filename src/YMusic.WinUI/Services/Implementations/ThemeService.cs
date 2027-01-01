@@ -96,6 +96,8 @@ public sealed class ThemeService : IThemeService
             {
                 if (!res.ThemeDictionaries.TryGetValue(themeName, out var dObj) || dObj is not ResourceDictionary td)
                 {
+                    // A separate empty Dark dictionary would shadow the Default XAML resources.
+                    if (themeName == "Dark" && res.ThemeDictionaries.ContainsKey("Default")) continue;
                     td = new ResourceDictionary();
                     res.ThemeDictionaries[themeName] = td;
                 }

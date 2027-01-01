@@ -381,4 +381,78 @@
   <data name="Update_Mode_Auto" xml:space="preserve"><value>Automatic (background &amp; on exit)</value></data>
   <data name="Update_Mode_Notify" xml:space="preserve"><value>Notify and ask</value></data>
   <data name="Update_Mode_Manual" xml:space="preserve"><value>Manual only</value></data>
+  <data name="Shell_CloseOverlayTooltip" xml:space="preserve"><value>Close (Esc)</value></data>
+  <data name="Search_DeleteRecentQueryTooltip" xml:space="preserve"><value>Delete</value></data>
+  <data name="Playlists_SpotifyLinkHeader" xml:space="preserve"><value>Spotify link</value></data>
+  <data name="Playlists_ImportTitleHeader" xml:space="preserve"><value>Name in Yandex Music (optional)</value></data>
+  <data name="Playlists_PlaylistNameHeader" xml:space="preserve"><value>Playlist name</value></data>
+  <data name="Playlists_PlaylistDescPlaceholder" xml:space="preserve"><value>Description (optional)</value></data>
+  <data name="Playlists_PlaylistPrivateToggleText" xml:space="preserve"><value>Private playlist</value></data>
+  <data name="Playlists_PlaylistDescriptionHeader" xml:space="preserve"><value>Description</value></data>
+  <data name="Explore_WaveAny" xml:space="preserve"><value>Any (My Wave)</value></data>
+  <data name="Explore_WaveFavorites" xml:space="preserve"><value>Favorites (familiar)</value></data>
+  <data name="Explore_WaveDiscover" xml:space="preserve"><value>Unfamiliar (discoveries)</value></data>
+  <data name="Explore_WavePopular" xml:space="preserve"><value>Popular (hits)</value></data>
+  <data name="Explore_WaveFun" xml:space="preserve"><value>Cheerful</value></data>
+  <data name="Explore_WaveInstrumental" xml:space="preserve"><value>No vocals (instrumental)</value></data>
+  <data name="Explore_WaveRussian" xml:space="preserve"><value>In Russian</value></data>
+  <data name="Explore_WaveForeign" xml:space="preserve"><value>In other languages</value></data>
+  <data name="Explore_WaveWork" xml:space="preserve"><value>Work and focus</value></data>
+  <data name="Explore_WaveRock" xml:space="preserve"><value>Rock</value></data>
+  <data name="Explore_WaveElectronic" xml:space="preserve"><value>Electronic</value></data>
+  <data name="Explore_WaveHipHop" xml:space="preserve"><value>Hip-hop and rap</value></data>
+  <data name="Explore_WaveIndie" xml:space="preserve"><value>Indie</value></data>
+  <data name="Profile_ObsCopyLinkTooltip" xml:space="preserve"><value>Copy the link for an OBS Browser Source</value></data>
+  <data name="Profile_ObsOpenPanelTooltip" xml:space="preserve"><value>Open the widget control panel in your browser</value></data>
+  <data name="Profile_SelectedPositionLabel" xml:space="preserve"><value>Selected:</value></data>
+  <data name="Profile_PositionLeft" xml:space="preserve"><value>Left</value></data>
+  <data name="Profile_PositionTop" xml:space="preserve"><value>Top</value></data>
+  <data name="Profile_PositionRight" xml:space="preserve"><value>Right</value></data>
+  <data name="Profile_PositionSideLeft" xml:space="preserve"><value>Side L</value></data>
+  <data name="Profile_PositionSideRight" xml:space="preserve"><value>Side R</value></data>
+  <data name="Profile_PositionBottom" xml:space="preserve"><value>Bottom</value></data>
+  <data name="Profile_OpenThemesFolderTooltip" xml:space="preserve"><value>Open the themes folder in File Explorer (press Ctrl+S in a theme file to reload it)</value></data>
+  <data name="Profile_ImportThemeTooltip" xml:space="preserve"><value>Import a theme from a file (.wytheme, .zip, .json)</value></data>
+  <data name="Profile_ExportThemeTooltip" xml:space="preserve"><value>Export the current theme as a .wytheme archive</value></data>
+  <data name="Lyrics_OffsetBadge" xml:space="preserve"><value>{0}s</value></data>
+  <data name="Lyrics_OffsetMinusFive" xml:space="preserve"><value>-5 s</value></data>
+  <data name="Lyrics_OffsetMinusHalf" xml:space="preserve"><value>-0.5 s</value></data>
+  <data name="Lyrics_OffsetPlusHalf" xml:space="preserve"><value>+0.5 s</value></data>
+  <data name="Lyrics_OffsetPlusFive" xml:space="preserve"><value>+5 s</value></data>
+  <data name="Login_SignInDescription" xml:space="preserve"><value>Sign in with Yandex ID to access your library, personalized My Wave, and playlists.</value></data>
+  <data name="Login_AuthErrorTitle" xml:space="preserve"><value>Sign-in error</value></data>
+  <data name="Login_BrowserSignIn" xml:space="preserve"><value>Sign in with a browser</value></data>
+  <data name="Login_BrowserHint" xml:space="preserve"><value>Use your browser securely (Chrome / Edge / Yandex)</value></data>
+  <data name="Login_PasswordNotice" xml:space="preserve"><value>The app never sees or stores your password. You sign in on the official Yandex website.</value></data>
+  <data name="Login_OrLabel" xml:space="preserve"><value>or</value></data>
+  <data name="Login_EmbeddedSignIn" xml:space="preserve"><value>Sign in within the app</value></data>
+  <data name="Login_EnterTokenHeader" xml:space="preserve"><value>Enter a token manually</value></data>
+  <data name="Login_TokenHint" xml:space="preserve"><value>If you already have a personal Yandex OAuth token, paste it here:</value></data>
+  <data name="Login_TokenSignIn" xml:space="preserve"><value>Sign in with a token</value></data>
+  <data name="Login_WaitingTitle" xml:space="preserve"><value>Waiting for browser confirmation...</value></data>
+  <data name="Login_WaitingHint" xml:space="preserve"><value>We opened Yandex ID in your default browser. Follow these two steps:</value></data>
+  <data name="Login_AllowAccessHint" xml:space="preserve"><value>Click “Sign in” or “Allow access” in the browser.</value></data>
+  <data name="Login_CopyUrlHint" xml:space="preserve"><value>Copy the URL from the address bar (Ctrl+C). The app will detect it automatically.</value></data>
+  <data name="Login_PasteLinkText" xml:space="preserve"><value>Paste link from clipboard</value></data>
+  <data name="Login_OpenBrowserText" xml:space="preserve"><value>Open browser</value></data>
+  <data name="Login_CancelText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Login_BackText" xml:space="preserve"><value>Back</value></data>
+  <data name="Login_SecureConnectionText" xml:space="preserve"><value>• Secure Yandex ID connection</value></data>
+  <data name="Hud_Title" xml:space="preserve"><value>Track title</value></data>
+  <data name="Hud_Artist" xml:space="preserve"><value>Artist</value></data>
+  <data name="Hud_Untitled" xml:space="preserve"><value>Untitled</value></data>
+  <data name="Hud_UnknownArtist" xml:space="preserve"><value>Unknown artist</value></data>
+  <data name="Hud_NoTrack" xml:space="preserve"><value>No track selected</value></data>
+  <data name="Hud_Waiting" xml:space="preserve"><value>Waiting for playback</value></data>
+  <data name="Login_OpenBrowserFailed" xml:space="preserve"><value>Could not open the browser: {0}</value></data>
+  <data name="Login_MissingClipboardLink" xml:space="preserve"><value>No link with a token was found on the clipboard. After signing in, copy the URL from the address bar (Ctrl+C).</value></data>
+  <data name="Login_InitBrowserFailed" xml:space="preserve"><value>Could not initialize the browser: {0}</value></data>
+  <data name="Login_AuthFailed" xml:space="preserve"><value>Sign-in error: {0}</value></data>
+  <data name="Login_ConnectionFailed" xml:space="preserve"><value>Unable to connect to Yandex Music. Please check your internet connection.</value></data>
+  <data name="Login_CheckFailed" xml:space="preserve"><value>Authentication check failed: {0}</value></data>
+  <data name="Login_EmptyToken" xml:space="preserve"><value>Token cannot be empty.</value></data>
+  <data name="Login_InvalidToken" xml:space="preserve"><value>Invalid or expired token. Could not retrieve profile.</value></data>
+  <data name="Login_SignInFailed" xml:space="preserve"><value>Login error: {0}</value></data>
+  <data name="Login_TokenRequired" xml:space="preserve"><value>Please enter your OAuth token.</value></data>
+  <data name="Login_SessionExpired" xml:space="preserve"><value>Session expired. Please log in again.</value></data>
 </root>

@@ -32,12 +32,12 @@
                        Source="ms-appx:///Assets/Square150x150Logo.png"
                        AutomationProperties.Name="WinYandex" />
                 
-                <TextBlock Text="Вход в Яндекс Музыку"
+                <TextBlock Text="{x:Bind ViewModel.SignInTitle, Mode=OneWay}"
                            FontSize="24"
                            FontWeight="SemiBold"
                            HorizontalAlignment="Center" />
 
-                <TextBlock Text="Войдите с помощью Яндекс ID, чтобы получить доступ к своей фонотеке, персональной «Моей волне» и плейлистам."
+                <TextBlock Text="{x:Bind ViewModel.SignInDescription, Mode=OneWay}"
                            FontSize="13"
                            TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
@@ -46,7 +46,7 @@
                 <!-- Error Notification -->
                 <InfoBar IsOpen="{x:Bind ViewModel.HasError, Mode=OneWay}"
                          Severity="Error"
-                         Title="Ошибка авторизации"
+                         Title="{x:Bind ViewModel.AuthErrorTitle, Mode=OneWay}"
                          Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" />
 
                 <!-- INITIAL LOGIN PANEL -->
@@ -66,10 +66,10 @@
                             </Grid.ColumnDefinitions>
                             <FontIcon Grid.Column="0" Glyph="&#xE774;" FontSize="20" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left">
-                                <TextBlock Text="Войти через браузер"
+                                <TextBlock Text="{x:Bind ViewModel.BrowserSignIn, Mode=OneWay}"
                                            FontSize="15"
                                            FontWeight="SemiBold" />
-                                <TextBlock Text="Безопасно в вашем браузере (Chrome / Edge / Яндекс)"
+                                <TextBlock Text="{x:Bind ViewModel.BrowserHint, Mode=OneWay}"
                                            FontSize="11"
                                            Opacity="0.85" />
                             </StackPanel>
@@ -87,9 +87,9 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <FontIcon Grid.Column="0" Glyph="&#xE72E;" FontSize="15" Foreground="#2ECC71" VerticalAlignment="Center" />
+                            <FontIcon Grid.Column="0" Glyph="&#xE72E;" FontSize="15" Foreground="{ThemeResource SuccessIconForegroundBrush}" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1"
-                                       Text="Приложение не видит и не сохраняет ваш пароль. Авторизация происходит на официальном сайте Яндекса."
+                                       Text="{x:Bind ViewModel.PasswordNotice, Mode=OneWay}"
                                        FontSize="11"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap"
@@ -105,7 +105,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Rectangle Grid.Column="0" Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="или" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="12,0" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.OrLabel, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="12,0" VerticalAlignment="Center" />
                         <Rectangle Grid.Column="2" Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" VerticalAlignment="Center" />
                     </Grid>
 
@@ -118,18 +118,18 @@
                             helpers:CursorHelper.UseHandCursor="True">
                         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
                             <FontIcon Glyph="&#xE8A7;" FontSize="16" />
-                            <TextBlock Text="Войти во встроенном окне приложения"
+                            <TextBlock Text="{x:Bind ViewModel.EmbeddedSignIn, Mode=OneWay}"
                                        FontSize="13"
                                        FontWeight="Medium" />
                         </StackPanel>
                     </Button>
 
                     <!-- Manual Token Expander -->
-                    <Expander Header="Ввести токен вручную"
+                    <Expander Header="{x:Bind ViewModel.EnterTokenHeader, Mode=OneWay}"
                               HorizontalAlignment="Stretch"
                               Margin="0,4,0,0">
                         <StackPanel Spacing="12" Padding="4">
-                            <TextBlock Text="Вставьте персональный токен Яндекс OAuth, если он у вас уже есть:"
+                            <TextBlock Text="{x:Bind ViewModel.TokenHint, Mode=OneWay}"
                                        FontSize="12"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap" />
@@ -138,7 +138,7 @@
                                          PlaceholderText="y0_AgAAAA..." />
 
                             <Button Command="{x:Bind ViewModel.LoginWithTokenCommand}"
-                                    Content="Войти по токену"
+                                    Content="{x:Bind ViewModel.TokenSignIn, Mode=OneWay}"
                                     HorizontalAlignment="Stretch" />
                         </StackPanel>
                     </Expander>
@@ -156,13 +156,13 @@
                         <StackPanel Spacing="12">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                 <ProgressRing x:Name="BrowserWaitingProgressRing" IsActive="False" Width="22" Height="22" />
-                                <TextBlock Text="Ожидание подтверждения в браузере..."
+                                <TextBlock Text="{x:Bind ViewModel.WaitingTitle, Mode=OneWay}"
                                            FontSize="14"
                                            FontWeight="SemiBold"
                                            VerticalAlignment="Center" />
                             </StackPanel>
 
-                            <TextBlock Text="Мы открыли страницу авторизации Яндекс ID в вашем браузере по умолчанию. Выполните 2 простых шага:"
+                            <TextBlock Text="{x:Bind ViewModel.WaitingHint, Mode=OneWay}"
                                        FontSize="12"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap" />
@@ -177,7 +177,7 @@
                                     <Border Grid.Column="0" Width="20" Height="20" CornerRadius="10" Background="{ThemeResource AccentFillColorDefaultBrush}">
                                         <TextBlock Text="1" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-                                    <TextBlock Grid.Column="1" Text="В браузере нажмите «Войти» или «Разрешить доступ»" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.AllowAccessHint, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 </Grid>
                                 <Grid ColumnSpacing="8" VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
@@ -187,7 +187,7 @@
                                     <Border Grid.Column="0" Width="20" Height="20" CornerRadius="10" Background="{ThemeResource AccentFillColorDefaultBrush}">
                                         <TextBlock Text="2" FontSize="11" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-                                    <TextBlock Grid.Column="1" Text="Скопируйте адресную строку (Ctrl+C) — приложение само перехватит ссылку!" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.CopyUrlHint, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 </Grid>
                             </StackPanel>
                         </StackPanel>
@@ -203,7 +203,7 @@
                             helpers:CursorHelper.UseHandCursor="True">
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                             <FontIcon Glyph="&#xE16D;" FontSize="16" />
-                            <TextBlock Text="Вставить ссылку из буфера обмена"
+                            <TextBlock Text="{x:Bind ViewModel.PasteLinkText, Mode=OneWay}"
                                        FontSize="14"
                                        FontWeight="SemiBold" />
                         </StackPanel>
@@ -223,7 +223,7 @@
                                 helpers:CursorHelper.UseHandCursor="True">
                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                 <FontIcon Glyph="&#xE774;" FontSize="14" />
-                                <TextBlock Text="Открыть браузер" FontSize="12" />
+                                <TextBlock Text="{x:Bind ViewModel.OpenBrowserText, Mode=OneWay}" FontSize="12" />
                             </StackPanel>
                         </Button>
 
@@ -234,7 +234,7 @@
                                 Height="36"
                                 CornerRadius="6"
                                 helpers:CursorHelper.UseHandCursor="True">
-                            <TextBlock Text="Отмена" FontSize="12" />
+                            <TextBlock Text="{x:Bind ViewModel.CancelText, Mode=OneWay}" FontSize="12" />
                         </Button>
                     </Grid>
                 </StackPanel>
@@ -277,7 +277,7 @@
                         CornerRadius="6">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE72B;" FontSize="13" />
-                        <TextBlock Text="Назад" FontSize="13" />
+                        <TextBlock Text="{x:Bind ViewModel.BackText, Mode=OneWay}" FontSize="13" />
                     </StackPanel>
                 </Button>
 
@@ -291,9 +291,9 @@
                         Padding="14,4"
                         Margin="12,0,12,0">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE72E;" FontSize="13" Foreground="#2ECC71" VerticalAlignment="Center" />
+                        <FontIcon Glyph="&#xE72E;" FontSize="13" Foreground="{ThemeResource SuccessIconForegroundBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="oauth.yandex.ru" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Text="• Защищённое соединение Яндекс ID" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind ViewModel.SecureConnectionText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </Border>
             </Grid>

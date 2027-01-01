@@ -121,8 +121,11 @@ public sealed partial class ShellViewModel : BaseViewModel
     partial void OnCurrentUserChanged(UserProfile? value) => OnPropertyChanged(nameof(AccountNavItemTitle));
     partial void OnIsAuthenticatedChanged(bool value) => OnPropertyChanged(nameof(AccountNavItemTitle));
 
+    public string CloseOverlayTooltip => App.Loc["Shell_CloseOverlayTooltip"];
+
     protected override void OnLanguageChanged()
     {
+        OnPropertyChanged(nameof(CloseOverlayTooltip));
         OnPropertyChanged(nameof(AccountNavItemTitle));
         OnPropertyChanged(nameof(NavExploreText));
         OnPropertyChanged(nameof(NavSearchText));

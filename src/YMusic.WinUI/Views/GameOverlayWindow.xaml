@@ -57,7 +57,6 @@
             </StackPanel>
 
             <TextBlock x:Name="TitleText"
-                       Text="Название трека"
                        FontSize="13.5"
                        FontWeight="SemiBold"
                        Foreground="#FFFFFFFF"
@@ -65,7 +64,6 @@
                        MaxLines="1" />
 
             <TextBlock x:Name="ArtistText"
-                       Text="Исполнитель"
                        FontSize="11.5"
                        Foreground="#99FFFFFF"
                        TextTrimming="CharacterEllipsis"

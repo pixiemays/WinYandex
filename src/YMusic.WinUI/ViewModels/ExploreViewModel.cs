@@ -139,8 +139,41 @@ public sealed partial class ExploreViewModel : BaseViewModel
         }
     }
 
+    public string WaveAny => App.Loc["Explore_WaveAny"];
+    public string WaveFavorites => App.Loc["Explore_WaveFavorites"];
+    public string WaveDiscover => App.Loc["Explore_WaveDiscover"];
+    public string WavePopular => App.Loc["Explore_WavePopular"];
+    public string WaveEnergetic => App.Loc["Wave_Mood_Energy"];
+    public string WaveCalm => App.Loc["Wave_Mood_Calm"];
+    public string WaveFun => App.Loc["Explore_WaveFun"];
+    public string WaveSad => App.Loc["Wave_Mood_Sad"];
+    public string WaveInstrumental => App.Loc["Explore_WaveInstrumental"];
+    public string WaveRussian => App.Loc["Explore_WaveRussian"];
+    public string WaveForeign => App.Loc["Explore_WaveForeign"];
+    public string WaveWork => App.Loc["Explore_WaveWork"];
+    public string WaveRock => App.Loc["Explore_WaveRock"];
+    public string WaveElectronic => App.Loc["Explore_WaveElectronic"];
+    public string WaveHipHop => App.Loc["Explore_WaveHipHop"];
+    public string WaveIndie => App.Loc["Explore_WaveIndie"];
+
     protected override void OnLanguageChanged()
     {
+        OnPropertyChanged(nameof(WaveAny));
+        OnPropertyChanged(nameof(WaveFavorites));
+        OnPropertyChanged(nameof(WaveDiscover));
+        OnPropertyChanged(nameof(WavePopular));
+        OnPropertyChanged(nameof(WaveEnergetic));
+        OnPropertyChanged(nameof(WaveCalm));
+        OnPropertyChanged(nameof(WaveFun));
+        OnPropertyChanged(nameof(WaveSad));
+        OnPropertyChanged(nameof(WaveInstrumental));
+        OnPropertyChanged(nameof(WaveRussian));
+        OnPropertyChanged(nameof(WaveForeign));
+        OnPropertyChanged(nameof(WaveWork));
+        OnPropertyChanged(nameof(WaveRock));
+        OnPropertyChanged(nameof(WaveElectronic));
+        OnPropertyChanged(nameof(WaveHipHop));
+        OnPropertyChanged(nameof(WaveIndie));
         OnPropertyChanged(nameof(HeaderTitle));
         OnPropertyChanged(nameof(HeaderSubtitle));
         OnPropertyChanged(nameof(PersonalPlaylistsTitle));

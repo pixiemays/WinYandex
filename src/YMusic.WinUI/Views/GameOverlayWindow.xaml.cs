@@ -46,6 +46,8 @@ public sealed partial class GameOverlayWindow : Window
     {
         _settingsService = settingsService;
         InitializeComponent();
+        UpdateLocalizedLabels();
+        App.Loc.LanguageChanged += OnLanguageChanged;
 
         AppWindow.Title = "WinYandex Game HUD";
         AppWindow.IsShownInSwitchers = false;
@@ -94,6 +96,7 @@ public sealed partial class GameOverlayWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
+            App.Loc.LanguageChanged -= OnLanguageChanged;
             _hideTimer.Stop();
             _eqTimer.Stop();
             _fadeStoryboard?.Stop();
@@ -106,6 +109,20 @@ public sealed partial class GameOverlayWindow : Window
         };
     }
 
+    // A null key means that the label contains track metadata.
+    private string? _titleKey = "Hud_Title";
+    private string? _artistKey = "Hud_Artist";
+
+    private void OnLanguageChanged(object? sender, string language) =>
+        DispatcherQueue.TryEnqueue(UpdateLocalizedLabels);
+
+    private void UpdateLocalizedLabels()
+    {
+        if (_isClosed) return;
+        if (_titleKey != null) TitleText.Text = App.Loc[_titleKey];
+        if (_artistKey != null) ArtistText.Text = App.Loc[_artistKey];
+    }
+
     private bool _isHiding;
 
     public void ShowOverlay(Track? track, string actionBadge, bool isLiked, bool isPlaying)
@@ -116,15 +133,14 @@ public sealed partial class GameOverlayWindow : Window
             if (_isClosed || _hWnd == IntPtr.Zero) return;
             try
             {
-                bool isEn = App.Loc?.CurrentLanguage == "en";
                 ActionBadgeText.Text = string.IsNullOrWhiteSpace(actionBadge) ? "WINYANDEX HUD" : actionBadge.ToUpperInvariant();
 
                 if (track != null)
                 {
-                    TitleText.Text = track.Title ?? (isEn ? "Untitled" : "Без названия");
-                    ArtistText.Text = track.Artists?.Count > 0
-                        ? string.Join(", ", track.Artists.Select(a => a.Name))
-                        : (isEn ? "Unknown Artist" : "Неизвестный исполнитель");
+                    _titleKey = track.Title == null ? "Hud_Untitled" : null;
+                    _artistKey = track.Artists?.Count > 0 ? null : "Hud_UnknownArtist";
+                    if (track.Title != null) TitleText.Text = track.Title;
+                    if (track.Artists?.Count > 0) ArtistText.Text = string.Join(", ", track.Artists.Select(a => a.Name));
 
                     string? coverUrl = track.CoverUrl;
                     if (!string.Equals(_lastCoverUrl, coverUrl, StringComparison.Ordinal))
@@ -146,12 +162,13 @@ public sealed partial class GameOverlayWindow : Window
                 }
                 else
                 {
-                    TitleText.Text = isEn ? "No track selected" : "Трек не выбран";
-                    ArtistText.Text = isEn ? "Waiting for playback" : "Ожидание воспроизведения";
+                    _titleKey = "Hud_NoTrack";
+                    _artistKey = "Hud_Waiting";
                     _lastCoverUrl = null;
                     CoverImage.Source = null;
                 }
 
+                UpdateLocalizedLabels();
                 LikeIcon.Visibility = isLiked ? Visibility.Visible : Visibility.Collapsed;
                 EqualizerBars.Visibility = isPlaying ? Visibility.Visible : Visibility.Collapsed;
 

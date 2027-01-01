@@ -14,6 +14,25 @@
 
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Default">
+                <SolidColorBrush x:Key="BadgeAiBackgroundBrush" Color="#26EF4444" />
+                <SolidColorBrush x:Key="BadgeAiBorderBrush" Color="#80EF4444" />
+                <SolidColorBrush x:Key="BadgeAiForegroundBrush" Color="#FFEF4444" />
+                <SolidColorBrush x:Key="DangerIconForegroundBrush" Color="#FFFF5555" />
+                <SolidColorBrush x:Key="DangerButtonBackgroundBrush" Color="#E81123" />
+                <SolidColorBrush x:Key="DangerButtonForegroundBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="BadgePreSaveBackgroundBrush" Color="#D01E1B2E" />
+                <SolidColorBrush x:Key="BadgePreSaveBorderBrush" Color="#458B5CF6" />
+                <SolidColorBrush x:Key="BadgePreSaveForegroundBrush" Color="#C4B5FD" />
+                <SolidColorBrush x:Key="PreSaveBannerBackgroundBrush" Color="#268B5CF6" />
+                <SolidColorBrush x:Key="PreSaveBannerBorderBrush" Color="#408B5CF6" />
+                <SolidColorBrush x:Key="WarningIconForegroundBrush" Color="#FFB900" />
+                <SolidColorBrush x:Key="BadgeSuccessBackgroundBrush" Color="#1A10B981" />
+                <SolidColorBrush x:Key="BadgeSuccessBorderBrush" Color="#3310B981" />
+                <SolidColorBrush x:Key="BadgeSuccessForegroundBrush" Color="#10B981" />
+                <SolidColorBrush x:Key="BadgeUpdateBackgroundBrush" Color="#26FACC15" />
+                <SolidColorBrush x:Key="BadgeUpdateBorderBrush" Color="#4DFACC15" />
+                <SolidColorBrush x:Key="SuccessIconForegroundBrush" Color="#2ECC71" />
+
                     <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#18FFFFFF" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#22FFFFFF" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#2CFFFFFF" />
@@ -21,6 +40,25 @@
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#34FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
+                <SolidColorBrush x:Key="BadgeAiBackgroundBrush" Color="#20EF4444" />
+                <SolidColorBrush x:Key="BadgeAiBorderBrush" Color="#80B91C1C" />
+                <SolidColorBrush x:Key="BadgeAiForegroundBrush" Color="#991B1B" />
+                <SolidColorBrush x:Key="DangerIconForegroundBrush" Color="#B91C1C" />
+                <SolidColorBrush x:Key="DangerButtonBackgroundBrush" Color="#D10D1D" />
+                <SolidColorBrush x:Key="DangerButtonForegroundBrush" Color="#FFFFFFFF" />
+                <SolidColorBrush x:Key="BadgePreSaveBackgroundBrush" Color="#F5F5F3FF" />
+                <SolidColorBrush x:Key="BadgePreSaveBorderBrush" Color="#667C3AED" />
+                <SolidColorBrush x:Key="BadgePreSaveForegroundBrush" Color="#4C1D95" />
+                <SolidColorBrush x:Key="PreSaveBannerBackgroundBrush" Color="#1F8B5CF6" />
+                <SolidColorBrush x:Key="PreSaveBannerBorderBrush" Color="#667C3AED" />
+                <SolidColorBrush x:Key="WarningIconForegroundBrush" Color="#925500" />
+                <SolidColorBrush x:Key="BadgeSuccessBackgroundBrush" Color="#1A10B981" />
+                <SolidColorBrush x:Key="BadgeSuccessBorderBrush" Color="#33065F46" />
+                <SolidColorBrush x:Key="BadgeSuccessForegroundBrush" Color="#065F46" />
+                <SolidColorBrush x:Key="BadgeUpdateBackgroundBrush" Color="#26FACC15" />
+                <SolidColorBrush x:Key="BadgeUpdateBorderBrush" Color="#4DA16207" />
+                <SolidColorBrush x:Key="SuccessIconForegroundBrush" Color="#087443" />
+
                     <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#10000000" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#18000000" />
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#20000000" />

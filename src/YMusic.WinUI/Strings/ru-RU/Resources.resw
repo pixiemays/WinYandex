@@ -381,4 +381,78 @@
   <data name="Update_Mode_Auto" xml:space="preserve"><value>Автоматически (фон и при выходе)</value></data>
   <data name="Update_Mode_Notify" xml:space="preserve"><value>Уведомлять и спрашивать</value></data>
   <data name="Update_Mode_Manual" xml:space="preserve"><value>Только вручную</value></data>
+  <data name="Shell_CloseOverlayTooltip" xml:space="preserve"><value>Закрыть (Esc)</value></data>
+  <data name="Search_DeleteRecentQueryTooltip" xml:space="preserve"><value>Удалить</value></data>
+  <data name="Playlists_SpotifyLinkHeader" xml:space="preserve"><value>Ссылка на Spotify</value></data>
+  <data name="Playlists_ImportTitleHeader" xml:space="preserve"><value>Название в Яндекс Музыке (необязательно)</value></data>
+  <data name="Playlists_PlaylistNameHeader" xml:space="preserve"><value>Название плейлиста</value></data>
+  <data name="Playlists_PlaylistDescPlaceholder" xml:space="preserve"><value>Описание (необязательно)</value></data>
+  <data name="Playlists_PlaylistPrivateToggleText" xml:space="preserve"><value>Приватный плейлист</value></data>
+  <data name="Playlists_PlaylistDescriptionHeader" xml:space="preserve"><value>Описание</value></data>
+  <data name="Explore_WaveAny" xml:space="preserve"><value>Любое (Моя волна)</value></data>
+  <data name="Explore_WaveFavorites" xml:space="preserve"><value>Любимое (знакомое)</value></data>
+  <data name="Explore_WaveDiscover" xml:space="preserve"><value>Незнакомое (открытия)</value></data>
+  <data name="Explore_WavePopular" xml:space="preserve"><value>Популярное (хиты)</value></data>
+  <data name="Explore_WaveFun" xml:space="preserve"><value>Весёлое</value></data>
+  <data name="Explore_WaveInstrumental" xml:space="preserve"><value>Без слов (инструментал)</value></data>
+  <data name="Explore_WaveRussian" xml:space="preserve"><value>На русском</value></data>
+  <data name="Explore_WaveForeign" xml:space="preserve"><value>Иностранное</value></data>
+  <data name="Explore_WaveWork" xml:space="preserve"><value>Работа и фокус</value></data>
+  <data name="Explore_WaveRock" xml:space="preserve"><value>Рок</value></data>
+  <data name="Explore_WaveElectronic" xml:space="preserve"><value>Электроника</value></data>
+  <data name="Explore_WaveHipHop" xml:space="preserve"><value>Хип-хоп и рэп</value></data>
+  <data name="Explore_WaveIndie" xml:space="preserve"><value>Инди</value></data>
+  <data name="Profile_ObsCopyLinkTooltip" xml:space="preserve"><value>Скопировать ссылку для вставки в OBS Browser Source</value></data>
+  <data name="Profile_ObsOpenPanelTooltip" xml:space="preserve"><value>Открыть веб-панель управления виджетом в браузере</value></data>
+  <data name="Profile_SelectedPositionLabel" xml:space="preserve"><value>Выбрано:</value></data>
+  <data name="Profile_PositionLeft" xml:space="preserve"><value>Слева</value></data>
+  <data name="Profile_PositionTop" xml:space="preserve"><value>Вверху</value></data>
+  <data name="Profile_PositionRight" xml:space="preserve"><value>Справа</value></data>
+  <data name="Profile_PositionSideLeft" xml:space="preserve"><value>Бок Л</value></data>
+  <data name="Profile_PositionSideRight" xml:space="preserve"><value>Бок П</value></data>
+  <data name="Profile_PositionBottom" xml:space="preserve"><value>Внизу</value></data>
+  <data name="Profile_OpenThemesFolderTooltip" xml:space="preserve"><value>Открыть папку тем в Проводнике (Ctrl+S в файле темы для Hot-Reload)</value></data>
+  <data name="Profile_ImportThemeTooltip" xml:space="preserve"><value>Импортировать тему из файла (.wytheme, .zip, .json)</value></data>
+  <data name="Profile_ExportThemeTooltip" xml:space="preserve"><value>Экспортировать текущую тему в архив .wytheme</value></data>
+  <data name="Lyrics_OffsetBadge" xml:space="preserve"><value>{0}с</value></data>
+  <data name="Lyrics_OffsetMinusFive" xml:space="preserve"><value>-5 с</value></data>
+  <data name="Lyrics_OffsetMinusHalf" xml:space="preserve"><value>-0.5 с</value></data>
+  <data name="Lyrics_OffsetPlusHalf" xml:space="preserve"><value>+0.5 с</value></data>
+  <data name="Lyrics_OffsetPlusFive" xml:space="preserve"><value>+5 с</value></data>
+  <data name="Login_SignInDescription" xml:space="preserve"><value>Войдите с помощью Яндекс ID, чтобы получить доступ к своей фонотеке, персональной «Моей волне» и плейлистам.</value></data>
+  <data name="Login_AuthErrorTitle" xml:space="preserve"><value>Ошибка авторизации</value></data>
+  <data name="Login_BrowserSignIn" xml:space="preserve"><value>Войти через браузер</value></data>
+  <data name="Login_BrowserHint" xml:space="preserve"><value>Безопасно в вашем браузере (Chrome / Edge / Яндекс)</value></data>
+  <data name="Login_PasswordNotice" xml:space="preserve"><value>Приложение не видит и не сохраняет ваш пароль. Авторизация происходит на официальном сайте Яндекса.</value></data>
+  <data name="Login_OrLabel" xml:space="preserve"><value>или</value></data>
+  <data name="Login_EmbeddedSignIn" xml:space="preserve"><value>Войти во встроенном окне приложения</value></data>
+  <data name="Login_EnterTokenHeader" xml:space="preserve"><value>Ввести токен вручную</value></data>
+  <data name="Login_TokenHint" xml:space="preserve"><value>Вставьте персональный токен Яндекс OAuth, если он у вас уже есть:</value></data>
+  <data name="Login_TokenSignIn" xml:space="preserve"><value>Войти по токену</value></data>
+  <data name="Login_WaitingTitle" xml:space="preserve"><value>Ожидание подтверждения в браузере...</value></data>
+  <data name="Login_WaitingHint" xml:space="preserve"><value>Мы открыли страницу авторизации Яндекс ID в вашем браузере по умолчанию. Выполните 2 простых шага:</value></data>
+  <data name="Login_AllowAccessHint" xml:space="preserve"><value>В браузере нажмите «Войти» или «Разрешить доступ»</value></data>
+  <data name="Login_CopyUrlHint" xml:space="preserve"><value>Скопируйте адресную строку (Ctrl+C) — приложение само перехватит ссылку!</value></data>
+  <data name="Login_PasteLinkText" xml:space="preserve"><value>Вставить ссылку из буфера обмена</value></data>
+  <data name="Login_OpenBrowserText" xml:space="preserve"><value>Открыть браузер</value></data>
+  <data name="Login_CancelText" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Login_BackText" xml:space="preserve"><value>Назад</value></data>
+  <data name="Login_SecureConnectionText" xml:space="preserve"><value>• Защищённое соединение Яндекс ID</value></data>
+  <data name="Hud_Title" xml:space="preserve"><value>Название трека</value></data>
+  <data name="Hud_Artist" xml:space="preserve"><value>Исполнитель</value></data>
+  <data name="Hud_Untitled" xml:space="preserve"><value>Без названия</value></data>
+  <data name="Hud_UnknownArtist" xml:space="preserve"><value>Неизвестный исполнитель</value></data>
+  <data name="Hud_NoTrack" xml:space="preserve"><value>Трек не выбран</value></data>
+  <data name="Hud_Waiting" xml:space="preserve"><value>Ожидание воспроизведения</value></data>
+  <data name="Login_OpenBrowserFailed" xml:space="preserve"><value>Не удалось открыть браузер: {0}</value></data>
+  <data name="Login_MissingClipboardLink" xml:space="preserve"><value>В буфере обмена пока не найдена ссылка с токеном. Скопируйте адресную строку в браузере после входа (Ctrl+C).</value></data>
+  <data name="Login_InitBrowserFailed" xml:space="preserve"><value>Не удалось инициализировать браузер: {0}</value></data>
+  <data name="Login_AuthFailed" xml:space="preserve"><value>Ошибка авторизации: {0}</value></data>
+  <data name="Login_ConnectionFailed" xml:space="preserve"><value>Не удалось подключиться к Яндекс Музыке. Проверьте подключение к интернету.</value></data>
+  <data name="Login_CheckFailed" xml:space="preserve"><value>Не удалось проверить авторизацию: {0}</value></data>
+  <data name="Login_EmptyToken" xml:space="preserve"><value>Токен не может быть пустым.</value></data>
+  <data name="Login_InvalidToken" xml:space="preserve"><value>Токен недействителен или просрочен. Не удалось получить профиль.</value></data>
+  <data name="Login_SignInFailed" xml:space="preserve"><value>Ошибка входа: {0}</value></data>
+  <data name="Login_TokenRequired" xml:space="preserve"><value>Введите свой OAuth-токен.</value></data>
+  <data name="Login_SessionExpired" xml:space="preserve"><value>Срок действия сессии истёк. Войдите снова.</value></data>
 </root>

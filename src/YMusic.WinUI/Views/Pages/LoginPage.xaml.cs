@@ -76,7 +76,7 @@ public sealed partial class LoginPage : Page
         }
         catch (Exception ex)
         {
-            ViewModel.SetError($"Не удалось открыть браузер: {ex.Message}");
+            ViewModel.ShowLoginError("Login_OpenBrowserFailed", ex.Message);
         }
     }
 
@@ -126,7 +126,7 @@ public sealed partial class LoginPage : Page
         bool success = await CheckClipboardForTokenAsync(showErrorIfNotFound: true);
         if (!success && !ViewModel.HasError)
         {
-            ViewModel.SetError("В буфере обмена пока не найдена ссылка с токеном. Скопируйте адресную строку в браузере после входа (Ctrl+C).");
+            ViewModel.ShowLoginError("Login_MissingClipboardLink");
         }
     }
 
@@ -209,7 +209,7 @@ public sealed partial class LoginPage : Page
         catch (Exception ex)
         {
             OAuthOverlay.Visibility = Visibility.Collapsed;
-            ViewModel.SetError($"Не удалось инициализировать браузер: {ex.Message}");
+            ViewModel.ShowLoginError("Login_InitBrowserFailed", ex.Message);
         }
     }
 
@@ -291,7 +291,7 @@ public sealed partial class LoginPage : Page
                 catch (Exception ex)
                 {
                     _isLoggingIn = false;
-                    ViewModel.SetError($"Ошибка авторизации: {ex.Message}");
+                    ViewModel.ShowLoginError("Login_AuthFailed", ex.Message);
                 }
             });
         }
